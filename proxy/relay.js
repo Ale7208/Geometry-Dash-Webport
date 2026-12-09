@@ -16,7 +16,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Expose-Headers': 'X-GD-Relay, X-GD-Relay-Via',
+  'Access-Control-Expose-Headers': 'X-GD-Relay, X-GD-Relay-Via, X-GD-Upstream-Status, X-GD-Upstream-Type',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -121,6 +121,7 @@ export async function handleRelay(request, env) {
   const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   const attempts = [{ via: 'direct', url: target.href, direct: true }];
   let lastError = null;
+  let upstreamDiagnostic = null;
   for (const attempt of attempts) {
     if (Date.now() >= deadline) break;
     try {
@@ -133,11 +134,19 @@ export async function handleRelay(request, env) {
           'X-GD-Relay-Via': via,
         });
       }
+      const sample = new TextDecoder().decode(result.bytes.slice(0, 240)).replace(/[\\r\\n\\t]+/g, ' ').trim();
+      upstreamDiagnostic = `upstream HTTP ${result.status}; content-type=${result.type || 'unknown'}; refused=${result.refused}${sample ? `; body-preview=${sample}` : ''}`;
       lastError = new Error('UPSTREAM_REFUSED');
-    } catch (error) { lastError = error; }
+    } catch (error) {
+      lastError = error;
+      upstreamDiagnostic = `direct fetch failed; ${error && error.name ? error.name : 'Error'}: ${error && error.message ? String(error.message).slice(0, 180) : 'unknown error'}`;
+    }
   }
   if (lastError && lastError.message === 'BODY_TOO_LARGE') return reply('upstream response too large', 502);
   if (lastError && lastError.message === 'RELAY_TIMEOUT') return reply('relay timed out', 504);
   if (lastError && lastError.message === 'REDIRECT_HOST_NOT_ALLOWED') return reply('redirect host not allowed', 502);
-  return reply('all relay routes were refused or unavailable', 502);
+  return reply(upstreamDiagnostic || 'direct fetch failed before an upstream response was received', 502, {
+    'X-GD-Upstream-Status': lastError && lastError.status ? String(lastError.status) : 'unavailable',
+    'X-GD-Upstream-Type': 'diagnostic',
+  });
 }
