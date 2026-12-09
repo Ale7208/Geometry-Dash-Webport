@@ -6,11 +6,7 @@ const ALLOWED_HOSTS = [
   /(^|\.)ngfiles\.com$/i,
   /(^|\.)newgrounds\.com$/i,
 ];
-const DEFAULT_UPSTREAMS = [
-  'https://boomlings-navy.vercel.app/?url=',
-  'https://boomlings.ale7208.workers.dev/?url=',
-  'https://boomlings.ale728.workers.dev/?url=',
-];
+// Temporary direct-only mode: contact the requested Boomlings URL without proxy fallbacks.
 const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -30,12 +26,6 @@ function reply(body, status, extra) {
     'Cache-Control': 'no-store',
     'X-GD-Relay': '1',
   }, CORS_HEADERS, extra || {}) });
-}
-function upstreamList(env) {
-  const raw = env && typeof env.GD_UPSTREAM_PROXIES === 'string' ? env.GD_UPSTREAM_PROXIES.trim() : '';
-  if (!raw) return DEFAULT_UPSTREAMS;
-  if (raw.toLowerCase() === 'none') return [];
-  return raw.split(',').map(s => s.trim()).filter(Boolean);
 }
 function allowedTarget(value) {
   let url;
@@ -129,8 +119,7 @@ export async function handleRelay(request, env) {
   }
   const contentType = request.headers.get('content-type') || '';
   const deadline = Date.now() + TOTAL_TIMEOUT_MS;
-  const attempts = [{ via: 'direct', url: target.href, direct: true }]
-    .concat(upstreamList(env).map(base => ({ via: base, url: base + encodeURIComponent(target.href), direct: false })));
+  const attempts = [{ via: 'direct', url: target.href, direct: true }];
   let lastError = null;
   for (const attempt of attempts) {
     if (Date.now() >= deadline) break;
