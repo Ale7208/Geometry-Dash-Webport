@@ -151,22 +151,22 @@ return names[status]||"HTTP response";
 function gdProxyReport(target,base,status,statusText,body,getHeader,networkError){
 try{
 var host=new URL(target).hostname.toLowerCase();
-if(!/(^|\\.)boomlings\\.com$/.test(host)||/GJAccount/i.test(target))return;
+if(!/(^|\.)boomlings\.com$/.test(host)||/GJAccount/i.test(target))return;
 var upstream=getHeader?getHeader("x-gd-upstream-status"):null;
 var upstreamType=getHeader?getHeader("x-gd-upstream-type"):null;
 var upstreamPreview=getHeader?getHeader("x-gd-upstream-preview"):null;
 var upstreamCode=getHeader?getHeader("x-gd-upstream-error-code"):null;
-var code=upstreamCode||(String(body||"").match(/\\b(?:error\\s*code\\s*[:#]?\\s*|error\\s+)(1\\d{3})\\b/i)||[])[1]||"";
+var code=upstreamCode||(String(body||"").match(/\b(?:error\s*code\s*[:#]?\s*|error\s+)(1\d{3})\b/i)||[])[1]||"";
 var bad=!!networkError||(Number(status)>=400)||(upstream&&upstream!=="unavailable"&&Number(upstream)>=400)||!!code;
 if(!bad)return;
 var proxyLabel=Number(status)>0?(Number(status)+" "+(statusText||gdProxyStatusName(Number(status)))):"N/A — sin respuesta HTTP";
 var upstreamLabel=upstream&&upstream!=="unavailable"?(upstream+" "+gdProxyStatusName(Number(upstream))):"N/A — no se pudo establecer conexión";
 if(code)upstreamLabel+=" · Cloudflare "+code;
 var reason=networkError?("No se pudo conectar con la proxy: "+String(networkError.message||networkError)):code?("Boomlings respondió con un bloqueo de Cloudflare (código "+code+")."):(upstream&&Number(upstream)>=400?("Boomlings respondió con HTTP "+upstream+"."):("La proxy no pudo completar la solicitud."));
-var safeBody=String(body||"").replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]/g," ").slice(0,1600);
+var safeBody=String(body||"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g," ").slice(0,1600);
 var safePreview=String(upstreamPreview||"").slice(0,1200);
 if(!safePreview){
-var m=safeBody.match(/body-preview=([^\\n]+)/i);
+var m=safeBody.match(/body-preview=([^\n]+)/i);
 if(m)safePreview=m[1].slice(0,1200);
 }
 window.__gdProxyDiagnostic={target:target,proxy:proxyLabel,upstream:upstreamLabel,reason:reason,proxyBody:safeBody,upstreamBody:safePreview,upstreamType:upstreamType||"",base:base||""};
