@@ -1,10 +1,10 @@
 /* Same-origin Geometry Dash relay shared by Pages, Vercel and Node. */
 const ALLOWED_HOSTS = [
-  /(^|\\.)boomlings\\.com$/i,
-  /(^|\\.)robtopgames\\.(com|net|org)$/i,
-  /(^|\\.)geometrydashfiles\\.b-cdn\\.net$/i,
-  /(^|\\.)ngfiles\\.com$/i,
-  /(^|\\.)newgrounds\\.com$/i,
+  /(^|\.)boomlings\.com$/i,
+  /(^|\.)robtopgames\.(com|net|org)$/i,
+  /(^|\.)geometrydashfiles\.b-cdn\.net$/i,
+  /(^|\.)ngfiles\.com$/i,
+  /(^|\.)newgrounds\.com$/i,
 ];
 const DEFAULT_UPSTREAMS = [
   'https://boomlings-navy.vercel.app/?url=',
@@ -71,8 +71,8 @@ async function readLimited(stream, limit) {
 function refused(status, type, bytes) {
   if (status === 403 || status === 429 || status >= 500) return true;
   const head = new TextDecoder().decode(bytes.slice(0, 4096)).trim();
-  if (/^(forbidden|access denied|request blocked)(\\b|[.:])/i.test(head)) return true;
-  if (type.includes('html') && /you have been blocked|cloudflare|cf-error|error code:?\\s*10\\d\\d|attention required/i.test(head)) return true;
+  if (/^(forbidden|access denied|request blocked)(\b|[.:])/i.test(head)) return true;
+  if (type.includes('html') && /you have been blocked|cloudflare|cf-error|error code:?\s*10\d\d|attention required/i.test(head)) return true;
   return false;
 }
 async function fetchWithSafeRedirects(startUrl, method, contentType, body, direct, deadline) {
