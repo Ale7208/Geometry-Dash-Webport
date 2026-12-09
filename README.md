@@ -107,6 +107,24 @@ mobile-specific behaviours:
 
 If the problem continues, it could be related to your browser or the service hosting the game.
 
+## Online levels show "no levels" (blocked network)
+
+The game reaches Geometry Dash's servers (`boomlings.com`) through proxy servers on `vercel.app` and `workers.dev`. Some school, work or regional networks block all of those domains, so searches always come back empty.
+
+To fix this, the project has a **same-site relay**. It's a small server function served at `/__proxy` on the same website as the game. If your network can load the game, it can also reach the relay. The relay then contacts the Geometry Dash servers from the hosting provider's side, where your network filter doesn't apply. The page always tries the relay first. If the site has no relay (for example GitHub Pages or a downloaded `index.html`), the page detects that and uses the old proxies.
+
+Host your copy (or your fork) on one of these and the relay works with no further setup:
+
+* **Cloudflare Pages:** create a Pages project from the repository, with no build command and `/` as the output directory. `functions/__proxy.js` is picked up automatically. Boomlings refuses requests from Cloudflare's servers, so the relay forwards them through the upstream proxies server-side.
+* **Vercel:** import the repository with the "Other" framework preset and no build command. `api/proxy.js` and `vercel.json` provide `/__proxy`.
+* **Any Node.js host (Render, Railway, a VPS):** run `node server.js` (Node 18+, `PORT` defaults to 8080). It serves the game and the relay. Running it on your own computer *inside* the blocked network won't help, because its requests would be blocked too.
+
+Check that it's working by opening `https://<your-site>/__proxy`. It should say `gd relay ok`.
+
+The relay only forwards to Geometry Dash hosts (boomlings.com, RobTop, the song CDNs and Newgrounds), validates every direct redirect, limits request bodies to 5 MB and responses to 20 MB, and stops after a short overall timeout. It is not a general-purpose proxy. To choose which proxies it falls back to, set the `GD_UPSTREAM_PROXIES` environment variable to a comma-separated list such as `https://example.com/?url=`. Set it to `none` to only connect directly. Vercel's function timeout is configured to 10 seconds.
+
+**Using a relay hosted somewhere else:** if you play from a downloaded `index.html` or a host without a relay, add `?relay=https://<site-with-relay>` to the address once. The page asks you to confirm, then remembers your choice. `?relay=off` removes it.
+
 ## URL parameters
 
 Parameters are small options you add to the end of the game's web address to change how it runs. You don't need to install anything. Just add them to the link and press Enter.
@@ -133,6 +151,7 @@ The first one starts with `?`. If you want to use more than one, join them with 
 | `?debug` | Turns on debug mode: shows a console on screen and records detailed technical messages. Useful when you report a bug in the Issues section. |
 | `?debug&hostlog` | Only works together with `?debug`. Also sends some of the debug messages to the page's debug log. Meant for developers. |
 | `?proxy=<address>` | Chooses which of the project's proxy servers (the intermediate servers the game uses to reach Geometry Dash's servers) you want to use. Only addresses from the project's built-in list are accepted, and your choice is saved in your browser. |
+| `?relay=<site>` | Sends Geometry Dash requests through the `/__proxy` relay on another site you trust (see "Online levels show 'no levels'" above). The page asks you to confirm, and your choice is saved. `?relay=off` removes it. The game's own site is always tried first when it has a relay. |
 | `?jobs=4` | Sets how many tasks the game runs at the same time, from 1 to 8 (default is 2). For advanced users. |
 | `?noscramjet` | Turns off Scramjet, an extra tool the page can use to route its connections. Only try it if something fails to load. |
 | `?sw=0` | Stops the page from registering its service worker (a background helper that browsers use, for example, to keep files saved for offline use). |
