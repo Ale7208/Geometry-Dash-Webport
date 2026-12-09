@@ -32,12 +32,12 @@ function escapeHtml(value) {
   })[ch]);
 }
 function diagnosticPage(proxyStatus, upstreamStatus, reason, upstreamType, upstreamBody, proxyBody) {
-  const upstreamLabel = upstreamStatus == null ? 'N/A — no se pudo establecer conexión' : 'HTTP ' + upstreamStatus;
-  const html = '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GD Proxy — diagnóstico</title>' +
-    '<style>body{margin:0;padding:22px;background:#101827;color:#e5e7eb;font:15px system-ui,sans-serif}main{max-width:850px;margin:auto}h1{font-size:22px}section{background:#1f2937;border:1px solid #475569;border-radius:10px;padding:14px;margin:12px 0}strong{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;background:#111827;padding:12px;border-radius:6px}p{overflow-wrap:anywhere}.muted{color:#9ca3af}</style><main><h1>Geometry Dash Webport — diagnóstico de proxy</h1>' +
-    '<section><p><strong>GD Proxy:</strong> HTTP ' + escapeHtml(proxyStatus) + '</p><p><strong>Boomlings:</strong> ' + escapeHtml(upstreamLabel) + '</p><p><strong>Tipo de respuesta:</strong> ' + escapeHtml(upstreamType || 'N/A') + '</p><p><strong>Motivo:</strong> ' + escapeHtml(reason || 'Solicitud completada') + '</p></section>' +
-    '<section><h2>Respuesta de Boomlings</h2><pre>' + escapeHtml(upstreamBody || 'No disponible') + '</pre></section>' +
-    '<section><h2>Respuesta de GD Proxy</h2><pre>' + escapeHtml(proxyBody || 'No disponible') + '</pre></section><p class="muted">Este informe aparece al abrir la URL de la proxy directamente. Las solicitudes del juego reciben la respuesta normal.</p></main></html>';
+  const upstreamLabel = upstreamStatus == null ? 'N/A — unable to establish a connection' : 'HTTP ' + upstreamStatus;
+  const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GD Proxy — Diagnostics</title>' +
+    '<style>body{margin:0;padding:22px;background:#101827;color:#e5e7eb;font:15px system-ui,sans-serif}main{max-width:850px;margin:auto}h1{font-size:22px}section{background:#1f2937;border:1px solid #475569;border-radius:10px;padding:14px;margin:12px 0}strong{color:#93c5fd}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;background:#111827;padding:12px;border-radius:6px}p{overflow-wrap:anywhere}.muted{color:#9ca3af}</style><main><h1>Geometry Dash Webport — Proxy Diagnostics</h1>' +
+    '<section><p><strong>GD Proxy:</strong> HTTP ' + escapeHtml(proxyStatus) + '</p><p><strong>Boomlings:</strong> ' + escapeHtml(upstreamLabel) + '</p><p><strong>Response type:</strong> ' + escapeHtml(upstreamType || 'N/A') + '</p><p><strong>Reason:</strong> ' + escapeHtml(reason || 'Request completed') + '</p></section>' +
+    '<section><h2>Boomlings Response</h2><pre>' + escapeHtml(upstreamBody || 'Not available') + '</pre></section>' +
+    '<section><h2>GD Proxy Response</h2><pre>' + escapeHtml(proxyBody || 'Not available') + '</pre></section><p class="muted">This report is shown when the proxy URL is opened directly. Game requests receive the normal response.</p></main></html>';
   return new Response(html, { status: proxyStatus, headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' } });
 }
 function reply(body, status, extra) {
@@ -161,7 +161,7 @@ export async function handleRelay(request, env) {
         if (!attempt.direct) { try { via = new URL(attempt.via).hostname; } catch { via = 'upstream'; } }
         if (isBrowserNavigation(request)) {
           const upstreamText = request.method === 'HEAD' ? '' : new TextDecoder().decode(result.bytes.slice(0, 8192));
-          return diagnosticPage(result.status, result.status, 'Boomlings respondió correctamente.', result.type || 'unknown', upstreamText, 'La proxy recibió la respuesta de Boomlings.');
+          return diagnosticPage(result.status, result.status, 'Boomlings responded successfully.', result.type || 'unknown', upstreamText, 'The proxy received a response from Boomlings.');
         }
         return reply(request.method === 'HEAD' ? null : result.bytes, result.status, {
           'Content-Type': result.type || 'text/plain; charset=UTF-8',
@@ -180,7 +180,7 @@ export async function handleRelay(request, env) {
   if (lastError && lastError.message === 'BODY_TOO_LARGE') return reply('upstream response too large', 502);
   if (lastError && lastError.message === 'RELAY_TIMEOUT') return reply('relay timed out', 504);
   if (lastError && lastError.message === 'REDIRECT_HOST_NOT_ALLOWED') return reply('redirect host not allowed', 502);
-  const failureReason = upstreamDiagnostic || 'direct fetch failed before an upstream response was received';
+  const failureReason = upstreamDiagnostic || 'Direct fetch failed before an upstream response was received';
   if (isBrowserNavigation(request)) {
     return diagnosticPage(502, upstreamStatus, failureReason, upstreamType, upstreamPreview, failureReason);
   }
