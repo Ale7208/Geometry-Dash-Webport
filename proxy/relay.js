@@ -69,7 +69,7 @@ async function readLimited(stream, limit) {
   return out;
 }
 function refused(status, type, bytes) {
-  if (status === 403 || status === 429 || status >= 500) return true;
+  if (status === 403 || status === 429 || status >= 500 || (status >= 300 && status < 400)) return true;
   const head = new TextDecoder().decode(bytes.slice(0, 4096)).trim();
   if (/^(forbidden|access denied|request blocked)(\b|[.:])/i.test(head)) return true;
   if (type.includes('html') && /you have been blocked|cloudflare|cf-error|error code:?\s*10\d\d|attention required/i.test(head)) return true;
