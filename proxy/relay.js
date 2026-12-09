@@ -135,7 +135,7 @@ export async function handleRelay(request, env) {
       const decodedBody = new TextDecoder().decode(result.bytes.slice(0, 4096));
       const codeMatch = decodedBody.match(/\b(?:error\s*code\s*[:#]?\s*|error\s+)(1\d{3})\b/i);
       upstreamErrorCode = codeMatch ? codeMatch[1] : '';
-      upstreamPreview = decodedBody.slice(0, 240).replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ' ').trim();
+      upstreamPreview = decodedBody.slice(0, 240).replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7E]/g, '?').trim();
       if (!result.refused) {
         let via = 'direct';
         if (!attempt.direct) { try { via = new URL(attempt.via).hostname; } catch { via = 'upstream'; } }
