@@ -16,7 +16,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Expose-Headers': 'X-GD-Relay, X-GD-Relay-Via, X-GD-Upstream-Status, X-GD-Upstream-Type',
+  'Access-Control-Expose-Headers': 'X-GD-Relay, X-GD-Relay-Via, X-GD-Upstream-Status, X-GD-Upstream-Type, X-GD-Upstream-Preview, X-GD-Upstream-Error-Code',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -122,20 +122,31 @@ export async function handleRelay(request, env) {
   const attempts = [{ via: 'direct', url: target.href, direct: true }];
   let lastError = null;
   let upstreamDiagnostic = null;
+  let upstreamStatus = null;
+  let upstreamType = null;
+  let upstreamPreview = '';
+  let upstreamErrorCode = '';
   for (const attempt of attempts) {
     if (Date.now() >= deadline) break;
     try {
       const result = await tryFetch(attempt.url, request.method, contentType, body, attempt.direct, deadline);
+      upstreamStatus = result.status;
+      upstreamType = result.type || 'unknown';
+      const decodedBody = new TextDecoder().decode(result.bytes.slice(0, 4096));
+      const codeMatch = decodedBody.match(/\b(?:error\s*code\s*[:#]?\s*|error\s+)(1\d{3})\b/i);
+      upstreamErrorCode = codeMatch ? codeMatch[1] : '';
+      upstreamPreview = decodedBody.slice(0, 240).replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ' ').trim();
       if (!result.refused) {
         let via = 'direct';
         if (!attempt.direct) { try { via = new URL(attempt.via).hostname; } catch { via = 'upstream'; } }
         return reply(request.method === 'HEAD' ? null : result.bytes, result.status, {
           'Content-Type': result.type || 'text/plain; charset=UTF-8',
           'X-GD-Relay-Via': via,
+          'X-GD-Upstream-Status': String(result.status),
+          'X-GD-Upstream-Type': result.type || 'unknown',
         });
       }
-      const sample = new TextDecoder().decode(result.bytes.slice(0, 240)).replace(/[\\r\\n\\t]+/g, ' ').trim();
-      upstreamDiagnostic = `upstream HTTP ${result.status}; content-type=${result.type || 'unknown'}; refused=${result.refused}${sample ? `; body-preview=${sample}` : ''}`;
+      upstreamDiagnostic = `upstream HTTP ${result.status}; content-type=${result.type || 'unknown'}; refused=${result.refused}${upstreamPreview ? `; body-preview=${upstreamPreview}` : ''}`;
       lastError = new Error('UPSTREAM_REFUSED');
     } catch (error) {
       lastError = error;
@@ -146,7 +157,9 @@ export async function handleRelay(request, env) {
   if (lastError && lastError.message === 'RELAY_TIMEOUT') return reply('relay timed out', 504);
   if (lastError && lastError.message === 'REDIRECT_HOST_NOT_ALLOWED') return reply('redirect host not allowed', 502);
   return reply(upstreamDiagnostic || 'direct fetch failed before an upstream response was received', 502, {
-    'X-GD-Upstream-Status': lastError && lastError.status ? String(lastError.status) : 'unavailable',
-    'X-GD-Upstream-Type': 'diagnostic',
+    'X-GD-Upstream-Status': upstreamStatus === null ? 'unavailable' : String(upstreamStatus),
+    'X-GD-Upstream-Type': upstreamType || 'unavailable',
+    'X-GD-Upstream-Preview': upstreamPreview,
+    'X-GD-Upstream-Error-Code': upstreamErrorCode,
   });
 }
