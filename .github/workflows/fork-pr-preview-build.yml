@@ -1,0 +1,35 @@
+name: Build Cloudflare fork PR preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-preview-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Upload static preview files
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-preview-${{ github.event.pull_request.number }}
+          path: |
+            index.html
+            sw.js
+          if-no-files-found: error
+          retention-days: 1
