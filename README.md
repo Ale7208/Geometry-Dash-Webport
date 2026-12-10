@@ -115,13 +115,13 @@ To fix this, the project has a **same-site relay**. It's a small server function
 
 Host your copy (or your fork) on one of these and the relay works with no further setup:
 
-* **Cloudflare Pages:** create a Pages project from the repository, with no build command and `/` as the output directory. `functions/__proxy.js` is picked up automatically. Boomlings refuses requests from Cloudflare's servers, so the relay forwards them through the upstream proxies server-side.
+* **Cloudflare Pages:** create a Pages project from the repository, with no build command and `/` as the output directory. `functions/__proxy.js` is picked up automatically. The relay makes a direct server-side request to the configured Geometry Dash host. Boomlings may reject requests from the hosting provider's network with Cloudflare Error 1005 (ASN blocked); the relay cannot override that restriction. Resolving it requires the service operator to allow the hosting network or provide an authorized endpoint.
 * **Vercel:** import the repository with the "Other" framework preset and no build command. `api/proxy.js` and `vercel.json` provide `/__proxy`.
 * **Any Node.js host (Render, Railway, a VPS):** run `node server.js` (Node 18+, `PORT` defaults to 8080). It serves the game and the relay. Running it on your own computer *inside* the blocked network won't help, because its requests would be blocked too.
 
 Check that it's working by opening `https://<your-site>/__proxy`. It should say `gd relay ok`.
 
-The relay only forwards to Geometry Dash hosts (boomlings.com, RobTop, the song CDNs and Newgrounds), validates every direct redirect, limits request bodies to 5 MB and responses to 20 MB, and stops after a short overall timeout. It is not a general-purpose proxy. To choose which proxies it falls back to, set the `GD_UPSTREAM_PROXIES` environment variable to a comma-separated list such as `https://example.com/?url=`. Set it to `none` to only connect directly. Vercel's function timeout is configured to 10 seconds.
+The relay only forwards to the allowlisted Geometry Dash hosts (Boomlings, RobTop, the song CDN and Newgrounds), validates direct redirects, limits request bodies to 5 MB and responses to 20 MB, and stops after a short overall timeout. It is not a general-purpose proxy. The current relay attempts a direct connection only; it does not provide a supported way to bypass upstream network access restrictions. If Boomlings returns Cloudflare Error 1005, the hosting provider's ASN is being denied and only the service operator can authorize that network or provide an approved endpoint. Vercel's function timeout is configured to 10 seconds.
 
 **Using a relay hosted somewhere else:** if you play from a downloaded `index.html` or a host without a relay, add `?relay=https://<site-with-relay>` to the address once. The page asks you to confirm, then remembers your choice. `?relay=off` removes it.
 
