@@ -1,0 +1,33 @@
+name: Relay tests
+
+on:
+  pull_request:
+    paths:
+      - 'proxy/**'
+      - 'api/**'
+      - 'server.js'
+      - 'test/**'
+      - 'package.json'
+      - '.github/workflows/relay-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'proxy/**'
+      - 'api/**'
+      - 'server.js'
+      - 'test/**'
+      - 'package.json'
+      - '.github/workflows/relay-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm test

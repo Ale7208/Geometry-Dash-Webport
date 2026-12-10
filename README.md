@@ -107,6 +107,24 @@ mobile-specific behaviours:
 
 If the problem continues, it could be related to your browser or the service hosting the game.
 
+## Online levels show "no levels" (blocked network)
+
+The game reaches Geometry Dash's servers (`boomlings.com`) through proxy servers on `vercel.app` and `workers.dev`. Some school, work or regional networks block all of those domains, so searches always come back empty.
+
+To fix this, the project has a **same-site relay**. It's a small server function served at `/__proxy` on the same website as the game. If your network can load the game, it can also reach the relay. The relay then contacts the Geometry Dash servers from the hosting provider's side, where your network filter doesn't apply. The page always tries the relay first. If the site has no relay (for example GitHub Pages or a downloaded `index.html`), the page detects that and uses the old proxies.
+
+Host your copy (or your fork) on one of these and the relay works with no further setup:
+
+* **Cloudflare Pages:** create a Pages project from the repository, with no build command and `/` as the output directory. `functions/__proxy.js` is picked up automatically. The relay makes a direct server-side request to the configured Geometry Dash host. Requests from other origins are rejected unless the relay operator explicitly adds those origins to `GD_ALLOWED_ORIGINS`. Boomlings may reject requests from the hosting provider's network with Cloudflare Error 1005 (ASN blocked); the relay cannot override that restriction. Resolving it requires the service operator to allow the hosting network or provide an authorized endpoint.
+* **Vercel:** import the repository with the "Other" framework preset and no build command. `api/proxy.js` uses a default Node.js request handler and `vercel.json` rewrites `/__proxy` to it.
+* **Any Node.js host (Render, Railway, a VPS):** run `node server.js` (Node 18+, `PORT` defaults to 8080). It serves the game and the relay. Running it on your own computer *inside* the blocked network won't help, because its requests would be blocked too.
+
+Check that it's working by opening `https://<your-site>/__proxy`. It should say `gd relay ok`.
+
+The relay only forwards to the allowlisted Geometry Dash hosts (Boomlings, RobTop, the song CDN and Newgrounds), rejects cross-origin callers by default, blocks HTTPS-to-HTTP redirects, cancels intermediate redirect bodies, limits request bodies to 5 MB and responses to 20 MB, and stops after a short overall timeout. A separately hosted relay can allow a specific Webport origin by setting `GD_ALLOWED_ORIGINS` to a comma-separated list of exact origins (for example `https://gd-webport.pages.dev`); only do this for origins you trust. The relay sends `X-Content-Type-Options: nosniff` and sandboxes upstream document responses. It is not a general-purpose proxy. The current relay attempts a direct connection only; it does not provide a supported way to bypass upstream network access restrictions. If Boomlings returns Cloudflare Error 1005, the hosting provider's ASN is being denied and only the service operator can authorize that network or provide an approved endpoint. Vercel's function timeout is configured to 10 seconds.
+
+**Using a relay hosted somewhere else:** if you play from a downloaded `index.html` or a host without a relay, add `?relay=https://<site-with-relay>` to the address once. The page asks you to confirm, then remembers your choice. `?relay=off` removes it.
+
 ## URL parameters
 
 Parameters are small options you add to the end of the game's web address to change how it runs. You don't need to install anything. Just add them to the link and press Enter.
@@ -133,6 +151,7 @@ The first one starts with `?`. If you want to use more than one, join them with 
 | `?debug` | Turns on debug mode: shows a console on screen and records detailed technical messages. Useful when you report a bug in the Issues section. |
 | `?debug&hostlog` | Only works together with `?debug`. Also sends some of the debug messages to the page's debug log. Meant for developers. |
 | `?proxy=<address>` | Chooses which of the project's proxy servers (the intermediate servers the game uses to reach Geometry Dash's servers) you want to use. Only addresses from the project's built-in list are accepted, and your choice is saved in your browser. |
+| `?relay=<site>` | Sends Geometry Dash requests through the `/__proxy` relay on another site you trust (see "Online levels show 'no levels'" above). The page asks you to confirm, and your choice is saved. `?relay=off` removes it. The game's own site is always tried first when it has a relay. |
 | `?jobs=4` | Sets how many tasks the game runs at the same time, from 1 to 8 (default is 2). For advanced users. |
 | `?noscramjet` | Turns off Scramjet, an extra tool the page can use to route its connections. Only try it if something fails to load. |
 | `?sw=0` | Stops the page from registering its service worker (a background helper that browsers use, for example, to keep files saved for offline use). |
