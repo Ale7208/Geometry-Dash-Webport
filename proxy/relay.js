@@ -111,7 +111,12 @@ async function fetchWithSafeRedirects(startUrl, method, contentType, body, direc
     const location = res.headers.get('location');
     if (!location || !direct || hop === MAX_REDIRECTS) return res;
     const next = allowedTarget(new URL(location, url).href);
-    if (!next) throw new Error('REDIRECT_HOST_NOT_ALLOWED');
+    if (!next) { try { await res.body?.cancel(); } catch {} throw new Error('REDIRECT_HOST_NOT_ALLOWED'); }
+    if (new URL(url).protocol === 'https:' && next.protocol !== 'https:') {
+      try { await res.body?.cancel(); } catch {}
+      throw new Error('REDIRECT_HTTPS_DOWNGRADE');
+    }
+    try { await res.body?.cancel(); } catch {}
     url = next.href;
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === 'POST')) {
       currentMethod = 'GET';
@@ -133,6 +138,14 @@ export async function handleRelay(request, env) {
   if (!raw) return reply('gd relay ok', 200);
   const target = allowedTarget(raw);
   if (!target) return reply('target host not allowed', 400);
+  // The relay is same-origin by default. Cross-origin use requires explicit operator approval.
+  const requestOrigin = new URL(request.url).origin;
+  const callerOrigin = request.headers.get('origin');
+  const allowedOrigins = String(env?.GD_ALLOWED_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean);
+  if ((callerOrigin && callerOrigin !== requestOrigin && !allowedOrigins.includes(callerOrigin)) ||
+      (request.headers.get('sec-fetch-site') === 'cross-site' && !allowedOrigins.includes(callerOrigin || ''))) {
+    return reply('cross-origin relay requests are not allowed', 403);
+  }
   let body;
   if (request.method === 'POST') {
     const length = Number(request.headers.get('content-length') || 0);
@@ -170,7 +183,8 @@ export async function handleRelay(request, env) {
           return diagnosticPage(result.status, result.status, 'Boomlings responded successfully.', result.type || 'unknown', upstreamText, 'The proxy received a response from Boomlings.');
         }
         const unsafeDocument = result.type.includes('text/html') || result.type.includes('image/svg+xml') || result.type.includes('application/xhtml+xml');
-        return reply(request.method === 'HEAD' ? null : result.bytes, result.status, {
+        const emptyStatus = result.status === 204 || result.status === 205;
+        return reply(request.method === 'HEAD' || emptyStatus ? null : result.bytes, result.status, {
           'Content-Type': unsafeDocument ? 'text/plain; charset=UTF-8' : (result.type || 'text/plain; charset=UTF-8'),
           ...(unsafeDocument ? { 'Content-Disposition': 'attachment; filename="upstream-response.txt"', 'Content-Security-Policy': 'sandbox' } : {}),
           'X-GD-Relay-Via': via,
@@ -188,7 +202,8 @@ export async function handleRelay(request, env) {
     }
   }
   if (lastError && lastError.message === 'BODY_TOO_LARGE') return reply('upstream response too large', 502);
-  if (lastError && lastError.message === 'RELAY_TIMEOUT') return reply('relay timed out', 504);
+  if (lastError && (lastError.message === 'RELAY_TIMEOUT' || lastError.name === 'TimeoutError' || lastError.name === 'AbortError')) return reply('relay timed out', 504);
+  if (lastError && lastError.message === 'REDIRECT_HTTPS_DOWNGRADE') return reply('HTTPS redirect downgrade is not allowed', 502);
   if (lastError && lastError.message === 'REDIRECT_HOST_NOT_ALLOWED') return reply('redirect host not allowed', 502);
   const failureReason = upstreamDiagnostic || 'Direct fetch failed before an upstream response was received';
   if (isBrowserNavigation(request)) {
