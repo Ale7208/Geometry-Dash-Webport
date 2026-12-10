@@ -8,15 +8,17 @@ const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 async function readBody(req) {
   const chunks = [];
   let size = 0;
+  let tooLarge = false;
   for await (const chunk of req) {
     size += chunk.length;
     if (size > MAX_REQUEST_BYTES) {
-      req.resume();
-      const error = new Error('BODY_TOO_LARGE');
-      throw error;
+      // Drain the complete request before returning 413.
+      tooLarge = true;
+      continue;
     }
-    chunks.push(chunk);
+    if (!tooLarge) chunks.push(chunk);
   }
+  if (tooLarge) throw new Error('BODY_TOO_LARGE');
   return Buffer.concat(chunks);
 }
 
