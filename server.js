@@ -21,6 +21,8 @@ async function readBody(req) {
   for await (const chunk of req) {
     size += chunk.length;
     if (size > 5 * 1024 * 1024) {
+      // Keep consuming the incoming stream so the connection can finish cleanly.
+      req.resume();
       const error = new Error('BODY_TOO_LARGE');
       throw error;
     }
@@ -37,8 +39,15 @@ const server = http.createServer(async (req, res) => {
       const body = req.method === 'POST' ? await readBody(req) : undefined;
       const request = new Request(url.href, { method: req.method, headers: req.headers, body });
       const response = await handleRelay(request, process.env);
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      const headers = Object.fromEntries(response.headers);
+      res.writeHead(response.status, headers);
+      try {
+        const bytes = await response.arrayBuffer();
+        res.end(Buffer.from(bytes));
+      } catch (error) {
+        // Headers are already committed; never attempt a second writeHead.
+        if (!res.destroyed) res.destroy(error);
+      }
       return;
     }
 
@@ -52,8 +61,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream' });
     res.end(data);
   } catch (e) {
+    if (res.headersSent) {
+      if (!res.destroyed) res.destroy(e);
+      return;
+    }
+    if (res.destroyed) return;
     const status = e && e.message === 'BODY_TOO_LARGE' ? 413 : 500;
-    res.writeHead(status, { 'Content-Type': 'text/plain' });
+    res.writeHead(status, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
     res.end(status === 413 ? 'request body too large' : 'server error');
   }
 });
