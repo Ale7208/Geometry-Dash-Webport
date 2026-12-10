@@ -34,6 +34,29 @@ test('retries a plain-text Forbidden response through the configured upstream', 
   assert.equal(response.headers.get('x-gd-relay-via'), 'proxy.example');
 });
 
+
+test('reports Cloudflare ASN Error 1005 explicitly', async () => {
+  globalThis.fetch = async () => new Response('<html><title>Error 1005</title><p>Cloudflare</p></html>', {
+    status: 403, headers: { 'content-type': 'text/html; charset=UTF-8' },
+  });
+  const response = await handleRelay(new Request('https://example.test/__proxy?url=https://www.boomlings.com/database/getGJLevels21.php'), {});
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get('x-gd-upstream-error-code'), '1005');
+  assert.match(await response.text(), /Cloudflare Error 1005/);
+});
+
+test('prevents upstream HTML and SVG from executing on the webport origin', async () => {
+  globalThis.fetch = async () => new Response('<svg onload="alert(1)"></svg>', {
+    status: 200, headers: { 'content-type': 'image/svg+xml' },
+  });
+  const response = await handleRelay(new Request('https://example.test/__proxy?url=https://www.boomlings.com/database/test.php'), {});
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/plain; charset=UTF-8');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('content-security-policy'), 'sandbox');
+  assert.match(response.headers.get('content-disposition'), /attachment/);
+});
+
 test('does not follow a redirect to a non-allowlisted host', async () => {
   let calls = 0;
   globalThis.fetch = async () => {
