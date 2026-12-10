@@ -45,6 +45,7 @@ function reply(body, status, extra) {
     'Content-Type': 'text/plain; charset=UTF-8',
     'Cache-Control': 'no-store',
     'X-GD-Relay': '1',
+    'X-Content-Type-Options': 'nosniff',
   }, CORS_HEADERS, extra || {}) });
 }
 function allowedTarget(value) {
@@ -77,6 +78,11 @@ async function readLimited(stream, limit) {
   let offset = 0;
   for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
   return out;
+}
+function isCloudflareAsnBlock(status, type, bytes) {
+  if (status !== 403) return false;
+  const head = new TextDecoder().decode(bytes.slice(0, 8192));
+  return /\b1005\b/.test(head) && (type.includes('html') || /cloudflare/i.test(head));
 }
 function refused(status, type, bytes) {
   if (status === 403 || status === 429 || status >= 500 || (status >= 300 && status < 400)) return true;
@@ -163,14 +169,18 @@ export async function handleRelay(request, env) {
           const upstreamText = request.method === 'HEAD' ? '' : new TextDecoder().decode(result.bytes.slice(0, 8192));
           return diagnosticPage(result.status, result.status, 'Boomlings responded successfully.', result.type || 'unknown', upstreamText, 'The proxy received a response from Boomlings.');
         }
+        const unsafeDocument = result.type.includes('text/html') || result.type.includes('image/svg+xml') || result.type.includes('application/xhtml+xml');
         return reply(request.method === 'HEAD' ? null : result.bytes, result.status, {
-          'Content-Type': result.type || 'text/plain; charset=UTF-8',
+          'Content-Type': unsafeDocument ? 'text/plain; charset=UTF-8' : (result.type || 'text/plain; charset=UTF-8'),
+          ...(unsafeDocument ? { 'Content-Disposition': 'attachment; filename="upstream-response.txt"', 'Content-Security-Policy': 'sandbox' } : {}),
           'X-GD-Relay-Via': via,
           'X-GD-Upstream-Status': String(result.status),
           'X-GD-Upstream-Type': result.type || 'unknown',
         });
       }
-      upstreamDiagnostic = `upstream HTTP ${result.status}; content-type=${result.type || 'unknown'}; refused=${result.refused}${upstreamPreview ? `; body-preview=${upstreamPreview}` : ''}`;
+      upstreamDiagnostic = isCloudflareAsnBlock(result.status, result.type, result.bytes)
+        ? `Cloudflare Error 1005: Boomlings rejected the hosting provider's ASN (HTTP ${result.status}). This is an upstream access restriction, not a browser CORS or JavaScript error.`
+        : `upstream HTTP ${result.status}; content-type=${result.type || 'unknown'}; refused=${result.refused}${upstreamPreview ? `; body-preview=${upstreamPreview}` : ''}`;
       lastError = new Error('UPSTREAM_REFUSED');
     } catch (error) {
       lastError = error;
