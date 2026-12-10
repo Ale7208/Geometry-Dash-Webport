@@ -158,7 +158,7 @@ var upstreamPreview=getHeader?getHeader("x-gd-upstream-preview"):null;
 var upstreamCode=getHeader?getHeader("x-gd-upstream-error-code"):null;
 var code=upstreamCode||(String(body||"").match(/\b(?:error\s*code\s*[:#]?\s*|error\s+)(1\d{3})\b/i)||[])[1]||"";
 var bad=!!networkError||(Number(status)>=400)||(upstream&&upstream!=="unavailable"&&Number(upstream)>=400)||!!code;
-if(!bad)return;
+/* Emit every non-account Boomlings request so the in-page Network panel can show live traffic. */
 var proxyLabel=Number(status)>0?(Number(status)+" "+(statusText||gdProxyStatusName(Number(status)))):"N/A — sin respuesta HTTP";
 var upstreamLabel=upstream&&upstream!=="unavailable"?(upstream+" "+gdProxyStatusName(Number(upstream))):"N/A — no se pudo establecer conexión";
 if(code)upstreamLabel+=" · Cloudflare "+code;
@@ -223,6 +223,90 @@ function retryProxyXhr(xhr,event){var state=xhr.__gdProxyState;if(!state)return 
 if(event.type==="load")gdProxyReport(state.target,window.__gdProxyBases[state.index],xhr.status,xhr.statusText,accountResponseValue(xhr),function(h){return xhr.getResponseHeader(h);},null);
 else if((event.type==="error"||event.type==="timeout")&&nextProxy(state.target,state.index)<0)gdProxyReport(state.target,window.__gdProxyBases[state.index],0,"","",function(){return null;},new Error(event.type==="timeout"?"request timed out":"network error"));if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}var next=nextProxy(state.target,state.index);if(event.type==="readystatechange"){if(state.inFlight&&next>=0&&xhr.readyState===4&&proxyXhrShouldRetry(xhr,window.__gdProxyBases[state.index]))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;if(event.type==="load"&&!proxyXhrShouldRetry(xhr,window.__gdProxyBases[state.index])){state.inFlight=false;return false;}if(event.type!=="load"&&event.type!=="error"&&event.type!=="timeout")return false;if(event.type==="load"&&relayMissing(window.__gdProxyBases[state.index],function(h){return xhr.getResponseHeader(h);}))coolDown(window.__gdProxyBases[state.index],600000);else if(xhr.status===429||xhr.status===1027||proxyXhrCloudflare(xhr))coolDown(window.__gdProxyBases[state.index]);if(next<0){state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.index=next;setTimeout(function(){var args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(window.__gdProxyBases[state.index],state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
 XMLHttpRequest.prototype.send=function(){var xhr=this,account=this.__gdAccountState,state=this.__gdProxyState;if(account){account.body=arguments[0];account.inFlight=true;if(!account.listener){account.listener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryAccountXhr(xhr,event);},true);});}return nativeSend.apply(this,arguments);}if(this.__gdProxyScoreTarget&&missingScoreSession(arguments[0])){localScoreXhr(this,this.__gdProxyScoreTarget);return;}if(state){state.body=arguments[0];state.inFlight=true;if(!xhr.__gdProxyRetryListener){xhr.__gdProxyRetryListener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryProxyXhr(xhr,event);},true);});}}return nativeSend.apply(this,arguments);};
+})();
+</script>
+<style id="gd-network-panel-style">
+#gdNetToggle{position:fixed;right:12px;bottom:12px;z-index:10001;border:1px solid #526276;border-radius:7px;background:#17212d;color:#eaf2fb;padding:9px 12px;font:12px/1.2 monospace;box-shadow:0 3px 14px #0008;touch-action:manipulation}
+#gdNetPanel{position:fixed;right:12px;bottom:54px;z-index:10002;width:min(620px,calc(100vw - 24px));height:min(440px,calc(100dvh - 90px));display:none;flex-direction:column;background:#101820;color:#dce7f2;border:1px solid #405365;border-radius:9px;box-shadow:0 8px 32px #000b;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:hidden}
+#gdNetPanel.open{display:flex}
+#gdNetHead{display:flex;align-items:center;gap:8px;padding:9px 10px;background:#1b2936;border-bottom:1px solid #405365}
+#gdNetHead strong{font-size:13px;flex:1}
+#gdNetHead button{border:1px solid #526276;border-radius:5px;background:#263849;color:#eaf2fb;padding:5px 8px;font:inherit}
+#gdNetSummary{padding:6px 10px;color:#9fb3c7;border-bottom:1px solid #263746}
+#gdNetList{overflow:auto;flex:1}
+.gd-net-row{border-bottom:1px solid #263746;padding:8px 10px}
+.gd-net-row summary{display:flex;gap:8px;align-items:center;cursor:pointer;list-style:none}
+.gd-net-row summary::-webkit-details-marker{display:none}
+.gd-net-code{min-width:66px;font-weight:bold}
+.gd-net-ok{color:#73d69b}.gd-net-bad{color:#ff8585}.gd-net-warn{color:#ffd27a}
+.gd-net-url{overflow-wrap:anywhere;color:#c9d8e7}
+.gd-net-meta{color:#91a6ba;margin-top:4px}
+.gd-net-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;background:#080e14;padding:7px;border-radius:5px;margin:6px 0 0}
+#gdNetEmpty{padding:18px;color:#9fb3c7;text-align:center}
+@media(max-width:520px){#gdNetPanel{right:8px;bottom:52px;width:calc(100vw - 16px);height:min(55dvh,420px)}#gdNetToggle{right:8px;bottom:8px}}
+</style>
+<div id="gdNetPanel" role="region" aria-label="Boomlings network monitor" aria-live="polite">
+  <div id="gdNetHead"><strong>Boomlings · Network</strong><button id="gdNetClear" type="button">Clear</button><button id="gdNetClose" type="button" aria-label="Close">×</button></div>
+  <div id="gdNetSummary">Waiting for online level requests…</div>
+  <div id="gdNetList"><div id="gdNetEmpty">Search an online level to see Boomlings requests here.</div></div>
+</div>
+<button id="gdNetToggle" type="button" aria-controls="gdNetPanel" aria-expanded="false">Network <span id="gdNetCount">0</span></button>
+<script>
+(function(){
+  'use strict';
+  var panel=document.getElementById('gdNetPanel');
+  var toggle=document.getElementById('gdNetToggle');
+  var close=document.getElementById('gdNetClose');
+  var clear=document.getElementById('gdNetClear');
+  var list=document.getElementById('gdNetList');
+  var summary=document.getElementById('gdNetSummary');
+  var count=document.getElementById('gdNetCount');
+  var entries=0;
+  var maxEntries=100;
+  function setOpen(open){
+    panel.classList.toggle('open',open);
+    toggle.setAttribute('aria-expanded',String(open));
+  }
+  toggle.addEventListener('click',function(){setOpen(!panel.classList.contains('open'));});
+  close.addEventListener('click',function(){setOpen(false);});
+  clear.addEventListener('click',function(){
+    entries=0;count.textContent='0';
+    list.textContent='';
+    var empty=document.createElement('div');
+    empty.id='gdNetEmpty';empty.textContent='No requests yet. Search an online level.';
+    list.appendChild(empty);summary.textContent='Log cleared.';
+  });
+  function add(d){
+    if(!d||!d.target)return;
+    var empty=document.getElementById('gdNetEmpty');
+    if(empty)empty.remove();
+    entries++;
+    var proxy=String(d.proxy||'N/A');
+    var upstream=String(d.upstream||'N/A');
+    var failed=/^[45]\d\d/.test(proxy)||/^[45]\d\d/.test(upstream)||/N\/A/.test(upstream)||!!d.reason;
+    var row=document.createElement('details');
+    row.className='gd-net-row';
+    var head=document.createElement('summary');
+    var code=document.createElement('span');
+    code.className='gd-net-code '+(failed?'gd-net-bad':'gd-net-ok');
+    code.textContent=proxy;
+    var url=document.createElement('span');
+    url.className='gd-net-url';
+    try{var u=new URL(d.target);url.textContent=u.pathname+u.search;}catch(e){url.textContent=String(d.target);}
+    head.appendChild(code);head.appendChild(url);row.appendChild(head);
+    var meta=document.createElement('div');meta.className='gd-net-meta';
+    meta.textContent='Boomlings: '+upstream+(d.upstreamType?' · '+d.upstreamType:'');
+    row.appendChild(meta);
+    if(d.reason){var reason=document.createElement('div');reason.className='gd-net-warn';reason.textContent='Reason: '+d.reason;row.appendChild(reason);}
+    if(d.upstreamBody){var label=document.createElement('div');label.className='gd-net-meta';label.textContent='Boomlings response preview';row.appendChild(label);var body=document.createElement('pre');body.className='gd-net-body';body.textContent=String(d.upstreamBody).slice(0,1200);row.appendChild(body);}
+    if(d.proxyBody){var label2=document.createElement('div');label2.className='gd-net-meta';label2.textContent='Proxy response';row.appendChild(label2);var body2=document.createElement('pre');body2.className='gd-net-body';body2.textContent=String(d.proxyBody).slice(0,1200);row.appendChild(body2);}
+    list.appendChild(row);
+    while(list.children.length>maxEntries){list.removeChild(list.firstElementChild);}
+    count.textContent=String(entries);
+    summary.textContent=entries+' Boomlings request'+(entries===1?'':'s')+' captured · latest: '+proxy+' / Boomlings '+upstream;
+    if(panel.classList.contains('open'))list.scrollTop=list.scrollHeight;
+  }
+  window.addEventListener('gd-proxy-diagnostic',function(event){add(event.detail);});
 })();
 </script>
 <script>
