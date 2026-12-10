@@ -18,16 +18,17 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 async function readBody(req) {
   const chunks = [];
   let size = 0;
+  let tooLarge = false;
   for await (const chunk of req) {
     size += chunk.length;
     if (size > 5 * 1024 * 1024) {
-      // Keep consuming the incoming stream so the connection can finish cleanly.
-      req.resume();
-      const error = new Error('BODY_TOO_LARGE');
-      throw error;
+      // Drain the complete request before returning 413.
+      tooLarge = true;
+      continue;
     }
-    chunks.push(chunk);
+    if (!tooLarge) chunks.push(chunk);
   }
+  if (tooLarge) throw new Error('BODY_TOO_LARGE');
   return Buffer.concat(chunks);
 }
 
