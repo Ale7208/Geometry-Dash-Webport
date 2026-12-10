@@ -18,20 +18,19 @@ test('rejects non-allowlisted targets without fetching', async () => {
   assert.equal(response.status, 400);
 });
 
-test('retries a plain-text Forbidden response through the configured upstream', async () => {
+test('reports a plain-text Forbidden response without attempting an alternate route', async () => {
   const calls = [];
   globalThis.fetch = async (url) => {
     calls.push(String(url));
-    if (calls.length === 1) return new Response('Forbidden', { status: 200, headers: { 'content-type': 'text/plain' } });
-    return new Response('-1', { status: 200, headers: { 'content-type': 'text/plain' } });
+    return new Response('Forbidden', { status: 200, headers: { 'content-type': 'text/plain' } });
   };
   const response = await handleRelay(new Request('https://example.test/__proxy?url=https://www.boomlings.com/database/getGJLevels21.php'), {
-    GD_UPSTREAM_PROXIES: 'https://proxy.example/?url=',
+    GD_UPSTREAM_PROXIES: 'not-used-in-direct-only-mode',
   });
-  assert.equal(response.status, 200);
-  assert.equal(await response.text(), '-1');
-  assert.equal(calls.length, 2);
-  assert.equal(response.headers.get('x-gd-relay-via'), 'proxy.example');
+  assert.equal(response.status, 502);
+  assert.equal(calls.length, 1);
+  assert.equal(response.headers.get('x-gd-upstream-status'), '200');
+  assert.match(await response.text(), /body-preview=Forbidden/);
 });
 
 
