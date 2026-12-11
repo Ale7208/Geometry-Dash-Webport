@@ -71,7 +71,7 @@
 
   function waitForGame() {
     var loader = document.getElementById('gdLoad');
-    if (window.__gdRuntimeReady && loader && loader.style.display === 'none') {
+    if (window.__gdRuntimeReady && loader && (loader.classList.contains('off') || getComputedStyle(loader).opacity === '0')) {
       window.setTimeout(open, 450);
       return;
     }
