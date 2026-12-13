@@ -238,7 +238,6 @@ jobs:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
             const marker = "<!-- cloudflare-fork-pr-preview -->";
-            const previousMarker = "<!-- cloudflare-pr-preview -->";
             const url = "https://pr-" + prNumber + ".gd-webport.pages.dev";
             const body = [
               marker,
@@ -258,7 +257,7 @@ jobs:
 
             const existing = comments.find(comment =>
               comment.user?.type === "Bot" &&
-              (comment.body?.includes(marker) || comment.body?.includes(previousMarker))
+              comment.body?.includes(marker)
             );
 
             if (existing) {
