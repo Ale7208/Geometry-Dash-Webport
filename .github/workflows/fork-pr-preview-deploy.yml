@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   resolve:
-    # Do not gate on head_repository here: keep event-shape validation in the
-    # trusted verification step, where the artifact and associated PR are checked.
+    # Do not rely on workflow_run.head_repository: GitHub can omit it.
+    # The artifact is tied to this exact run and contains trusted build metadata.
     if: >-
       github.event.workflow_run.name == 'Build Cloudflare fork PR preview' &&
       github.event.workflow_run.event == 'pull_request' &&
@@ -23,42 +23,39 @@ jobs:
       github.event.workflow_run.head_sha != ''
     runs-on: ubuntu-latest
     outputs:
-      deploy: ${{ steps.classify.outputs.is_fork }}
+      deploy: ${{ steps.pr.outputs.is_fork }}
       number: ${{ steps.pr.outputs.number }}
       branch: ${{ steps.pr.outputs.branch }}
       sha: ${{ steps.pr.outputs.sha }}
     steps:
-      - name: Classify the associated pull request
-        id: classify
+      - name: Check for this run's fork preview artifact
+        id: artifact
         uses: actions/github-script@v8
         with:
           script: |
             const run = context.payload.workflow_run;
-            const associatedPRs = await github.paginate(
-              github.rest.repos.listPullRequestsAssociatedWithCommit,
+            const expectedName = `pages-preview-${run.id}`;
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
               {
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                commit_sha: run.head_sha,
+                run_id: run.id,
                 per_page: 100
               }
             );
 
-            const matchingPR = associatedPRs.find(pr =>
-              pr.head?.sha === run.head_sha &&
-              pr.base?.repo?.full_name === context.payload.repository.full_name
+            const artifact = artifacts.find(item =>
+              item.name === expectedName && !item.expired
             );
 
-            if (!matchingPR) {
-              core.setFailed("No pull request is associated with the completed preview build commit.");
-              return;
+            core.setOutput("found", String(Boolean(artifact)));
+            if (!artifact) {
+              core.info("This run has no fork preview artifact; skipping deployment. Same-repository PR builds do not upload one.");
             }
 
-            const isFork = matchingPR.head?.repo?.full_name !== matchingPR.base?.repo?.full_name;
-            core.setOutput("is_fork", String(isFork));
-
       - name: Download the build artifact
-        if: steps.classify.outputs.is_fork == 'true'
+        if: steps.artifact.outputs.found == 'true'
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -68,7 +65,7 @@ jobs:
           path: preview-site
 
       - name: Validate preview artifact
-        if: steps.classify.outputs.is_fork == 'true'
+        if: steps.artifact.outputs.found == 'true'
         run: |
           set -euo pipefail
 
@@ -77,11 +74,11 @@ jobs:
             exit 1
           fi
 
-          actual="$(find preview-site -type f -printf '%P\n' | sort)"
-          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
+          actual="$(find preview-site -type f -printf '%P\\n' | sort)"
+          expected="$(printf '%s\\n' index.html preview-metadata.json sw.js | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::Unexpected preview files. Only index.html, sw.js and preview-metadata.json are allowed."
-            printf 'Found:\n%s\n' "$actual"
+            printf 'Found:\\n%s\\n' "$actual"
             exit 1
           fi
 
@@ -93,7 +90,7 @@ jobs:
 
       - name: Verify the pull request is still current
         id: pr
-        if: steps.classify.outputs.is_fork == 'true'
+        if: steps.artifact.outputs.found == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -119,15 +116,16 @@ jobs:
             if (
               metadata.build_run_id !== String(run.id) ||
               metadata.head_sha !== run.head_sha ||
+              (run.head_branch && metadata.head_branch !== run.head_branch) ||
               metadata.base_repository !== context.payload.repository.full_name ||
               metadata.head_repository === metadata.base_repository
             ) {
-              core.setFailed("Preview metadata does not match a valid fork pull request build; refusing to deploy.");
+              core.setFailed("Preview metadata does not match a valid fork build for this workflow run; refusing to deploy.");
               return;
             }
 
-            // The artifact is untrusted: prove its PR number is associated with
-            // the exact commit that triggered this workflow_run before using it.
+            // Match the exact PR recorded by this run's artifact. Do not use the
+            // first PR associated with the SHA: multiple PRs can share a commit.
             const associatedPRs = await github.paginate(
               github.rest.repos.listPullRequestsAssociatedWithCommit,
               {
@@ -147,14 +145,15 @@ jobs:
             );
 
             if (!associatedPR) {
-              core.setFailed("The artifact PR number is not associated with the workflow run commit; refusing to deploy.");
+              core.info("The artifact's PR is no longer associated with this commit; skipping this stale preview run.");
+              core.setOutput("is_fork", "false");
               return;
             }
 
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              pull_number: associatedPR.number
+              pull_number: metadata.pr_number
             });
 
             if (
@@ -165,10 +164,12 @@ jobs:
               pr.base?.repo?.full_name !== metadata.base_repository ||
               pr.base?.ref !== metadata.base_branch
             ) {
-              core.setFailed("The pull request is closed or no longer matches this build; refusing to deploy a stale preview.");
+              core.info("The pull request is closed or has moved on to another commit; skipping this stale preview run.");
+              core.setOutput("is_fork", "false");
               return;
             }
 
+            core.setOutput("is_fork", "true");
             core.setOutput("number", String(pr.number));
             core.setOutput("branch", "pr-" + pr.number);
             core.setOutput("sha", metadata.head_sha);
@@ -199,8 +200,8 @@ jobs:
             exit 1
           fi
 
-          actual="$(find preview-site -type f -printf '%P\n' | sort)"
-          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
+          actual="$(find preview-site -type f -printf '%P\\n' | sort)"
+          expected="$(printf '%s\\n' index.html preview-metadata.json sw.js | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::Unexpected preview files."
             exit 1
@@ -278,7 +279,7 @@ jobs:
               "[Open the preview deployment](" + url + ")",
               "",
               "This preview is generated for the current pull request commit and is separate from the production site."
-            ].join("\n");
+            ].join("\\n");
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
