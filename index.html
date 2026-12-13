@@ -230,17 +230,8 @@ XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.
 
 /*
  * 2.2091 custom-song resolver.
- *
- * The WASM requests the legacy Newgrounds route:
- *   https://www.newgrounds.com/audio/download/<songID>
- *
- * Current Newgrounds audio pages expose the playable MP3 at an
- * audio.ngfiles.com URL instead. Resolve that URL from the public audio page,
- * then feed the MP3 through the existing WISP transport unchanged.
- *
- * This layer is intentionally narrow: only legacy Newgrounds audio-download
- * GET/HEAD requests are intercepted. Everything else stays on the upstream
- * networking path.
+ * Resolve only a Newgrounds MP3 whose filename identifies the requested song.
+ * Cache URLs briefly and refresh once if the resolved download is rejected.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
@@ -253,6 +244,7 @@ if (typeof __gdNgOriginalWispFetch !== 'function') {
 
 var __gdNgResolved = new Map();
 var __gdNgInflight = new Map();
+var __gdNgCacheTtl = 10 * 60 * 1000;
 
 function __gdNgTimeout(p, ms, label) {
   var timer;
@@ -281,12 +273,10 @@ function __gdNgSongId(url) {
 }
 
 function __gdNgNormalizeUrl(raw) {
-  var s = String(raw || '');
-  s = s
+  return String(raw || '')
     .replace(/\\\//g, '/')
     .replace(/\\u0026/gi, '&')
     .replace(/&amp;/gi, '&');
-  return s;
 }
 
 function __gdNgExtractMp3(html, songId) {
@@ -304,48 +294,39 @@ function __gdNgExtractMp3(html, songId) {
   var unique = [];
   var seen = Object.create(null);
   for (var i = 0; i < matches.length; i++) {
-    var u = matches[i];
-    if (!seen[u]) {
-      seen[u] = true;
-      unique.push(u);
+    if (!seen[matches[i]]) {
+      seen[matches[i]] = true;
+      unique.push(matches[i]);
     }
   }
 
-  if (!unique.length) return null;
-
-  /* Prefer the URL whose path names this exact Geometry Dash song ID. */
+  /* Never guess: a page may contain previews or unrelated embedded audio. */
+  var exactFile = new RegExp('(?:^|/)' + songId + '(?:[_\\-.]|$)', 'i');
   for (var j = 0; j < unique.length; j++) {
     try {
-      var p = new URL(unique[j]).pathname;
-      if (new RegExp('(?:^|/)' + songId + '_', 'i').test(p)) return unique[j];
-      if (new RegExp('(?:^|/)' + songId + '\\.', 'i').test(p)) return unique[j];
+      var path = new URL(unique[j]).pathname;
+      if (exactFile.test(path)) return unique[j];
     } catch (_) {}
   }
-
-  return unique[0];
+  return null;
 }
 
-async function __gdNgResolveSong(songId, signal) {
-  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
+async function __gdNgResolveSong(songId, signal, forceRefresh) {
+  var cached = __gdNgResolved.get(songId);
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.url;
+  if (cached) __gdNgResolved.delete(songId);
   if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
 
   var promise = (async function() {
     var pageUrl = 'https://www.newgrounds.com/audio/listen/' + songId;
-
     console.log('[gd-ng-resolver] resolving song ' + songId + ' from ' + pageUrl);
 
     var pageResponse = await __gdNgTimeout(
-      __gdNgOriginalWispFetch(
-        pageUrl,
-        {
-          method: 'GET',
-          headers: {
-            'Accept': 'text/html,*/*'
-          },
-          signal: signal
-        },
-        pageUrl
-      ),
+      __gdNgOriginalWispFetch(pageUrl, {
+        method: 'GET',
+        headers: { 'Accept': 'text/html,*/*' },
+        signal: signal
+      }, pageUrl),
       25000,
       'Newgrounds audio page request'
     );
@@ -356,13 +337,15 @@ async function __gdNgResolveSong(songId, signal) {
 
     var html = await __gdNgTimeout(pageResponse.text(), 25000, 'Newgrounds audio page read');
     var mp3Url = __gdNgExtractMp3(html, songId);
-
     if (!mp3Url) {
-      throw new Error('No current NGFiles MP3 URL found for song ' + songId);
+      throw new Error('No MP3 URL matching Newgrounds song ' + songId + ' was found');
     }
 
-    console.log('[gd-ng-resolver] song ' + songId + ' -> ' + mp3Url);
-    __gdNgResolved.set(songId, mp3Url);
+    __gdNgResolved.set(songId, {
+      url: mp3Url,
+      expiresAt: Date.now() + __gdNgCacheTtl
+    });
+    console.log('[gd-ng-resolver] resolved song ' + songId);
     return mp3Url;
   })().finally(function() {
     __gdNgInflight.delete(songId);
@@ -385,51 +368,44 @@ window.__gdResolveNgSongUrl = __gdNgResolveSong;
 window.__gdNgResolvedSongUrls = __gdNgResolved;
 
 window.__gdWispFetch = async function(input, init, target) {
-  var raw = String(
-    target ||
-    (typeof input === 'string' ? input : (input && input.url)) ||
-    ''
-  );
-
+  var raw = String(target || (typeof input === 'string' ? input : (input && input.url)) || '');
   var songId = __gdNgSongId(raw);
-  if (!songId) {
-    return __gdNgOriginalWispFetch.apply(this, arguments);
-  }
+  if (!songId) return __gdNgOriginalWispFetch.apply(this, arguments);
 
-  var method = String(
-    (init && init.method) ||
-    (input && input.method) ||
-    'GET'
-  ).toUpperCase();
-
-  /* The WASM custom-song path uses GET. Do not interfere with unrelated
-     methods; leave those on the original transport. */
+  var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') {
     return __gdNgOriginalWispFetch.apply(this, arguments);
   }
 
+  var signal = init && init.signal;
   try {
-    var signal = init && init.signal;
-    var mp3Url = await __gdNgResolveSong(songId, signal);
+    var mp3Url = await __gdNgResolveSong(songId, signal, false);
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+    var response;
+    try {
+      response = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    } catch (firstError) {
+      __gdNgResolved.delete(songId);
+      mp3Url = await __gdNgResolveSong(songId, signal, true);
+      replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+      return await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    }
 
-    console.log('[gd-ng-resolver] replacing legacy URL for song ' + songId);
-
-    return __gdNgOriginalWispFetch(
-      replacementInput,
-      init,
-      mp3Url
-    );
+    if (response && response.status >= 400) {
+      __gdNgResolved.delete(songId);
+      mp3Url = await __gdNgResolveSong(songId, signal, true);
+      replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+      return await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    }
+    return response;
   } catch (error) {
-    console.warn('[gd-ng-resolver] resolution failed for song ' + songId + '; falling back to original URL:', error);
+    console.warn('[gd-ng-resolver] resolution/download failed for song ' + songId + '; falling back to original URL:', error);
     return __gdNgOriginalWispFetch.apply(this, arguments);
   }
 };
 
 console.log('[gd-ng-resolver] dynamic Newgrounds song resolver installed');
-})();
-
-</script>
+})();</script>
 <script>
 window.__framed=window.self!==window.top;
 window.addEventListener("message",function(e){if(e.data==="gd-focus"){window.focus();var c=document.getElementById("canvas");if(c)try{c.focus({preventScroll:true});}catch(t){}}if(e.data==="gd-fullscreen"){var c2=document.getElementById("canvas");try{if(document.fullscreenElement)document.exitFullscreen();else if(c2){var r=c2.requestFullscreen||c2.webkitRequestFullscreen;if(r)r.call(c2);}}catch(t){}}});
