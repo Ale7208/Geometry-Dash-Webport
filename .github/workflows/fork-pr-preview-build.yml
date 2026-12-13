@@ -1,4 +1,4 @@
-name: Build Cloudflare fork PR preview
+name: Build Cloudflare PR preview
 
 on:
   pull_request:
@@ -9,12 +9,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: fork-preview-build-${{ github.event.pull_request.number }}
+  group: cloudflare-pr-preview-build-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Check out the pull request
@@ -24,6 +23,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
+      # This job only packages static files. It never executes code from the PR.
       - name: Upload static preview files
         uses: actions/upload-artifact@v4
         with:
