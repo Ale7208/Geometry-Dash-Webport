@@ -2,6 +2,7 @@ name: Build Cloudflare fork PR preview
 
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -52,7 +53,8 @@ jobs:
           BUILD_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          rm -f preview-metadata.json
+          # A fork may contain a file, symlink, or directory with this reserved name.
+          rm -rf -- preview-metadata.json
           jq -n \
             --argjson pr_number "$PR_NUMBER" \
             --arg head_repository "$HEAD_REPOSITORY" \
