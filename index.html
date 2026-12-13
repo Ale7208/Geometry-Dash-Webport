@@ -222,6 +222,213 @@ function proxyXhrShouldRetry(xhr){return retryable(xhr.status)||xhr.status===102
 function retryProxyXhr(xhr,event){var state=xhr.__gdProxyState;if(!state)return false;if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}var next=nextProxy(state.target,state.index);if(event.type==="readystatechange"){if(state.inFlight&&next>=0&&xhr.readyState===4&&proxyXhrShouldRetry(xhr))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;if(event.type==="load"&&!proxyXhrShouldRetry(xhr)){state.inFlight=false;return false;}if(event.type!=="load"&&event.type!=="error"&&event.type!=="timeout")return false;if(xhr.status===429||xhr.status===1027||proxyXhrCloudflare(xhr))coolDown(window.__gdProxyBases[state.index]);if(next<0){state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.index=next;setTimeout(function(){var args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(window.__gdProxyBases[state.index],state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
 XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.__gdWispSend.apply(this,arguments);var xhr=this,account=this.__gdAccountState,state=this.__gdProxyState;if(account){account.body=arguments[0];account.inFlight=true;if(!account.listener){account.listener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryAccountXhr(xhr,event);},true);});}return nativeSend.apply(this,arguments);}if(this.__gdProxyScoreTarget&&missingScoreSession(arguments[0])){localScoreXhr(this,this.__gdProxyScoreTarget);return;}if(state){state.body=arguments[0];state.inFlight=true;if(!xhr.__gdProxyRetryListener){xhr.__gdProxyRetryListener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryProxyXhr(xhr,event);},true);});}}return nativeSend.apply(this,arguments);};
 })();
+
+
+/* gd-dynamic-ng-song-resolver */
+(function(){
+'use strict';
+
+/*
+ * 2.2091 custom-song resolver.
+ *
+ * The WASM requests the legacy Newgrounds route:
+ *   https://www.newgrounds.com/audio/download/<songID>
+ *
+ * Current Newgrounds audio pages expose the playable MP3 at an
+ * audio.ngfiles.com URL instead. Resolve that URL from the public audio page,
+ * then feed the MP3 through the existing WISP transport unchanged.
+ *
+ * This layer is intentionally narrow: only legacy Newgrounds audio-download
+ * GET/HEAD requests are intercepted. Everything else stays on the upstream
+ * networking path.
+ */
+if (window.__gdDynamicNgSongResolverInstalled) return;
+window.__gdDynamicNgSongResolverInstalled = true;
+
+var __gdNgOriginalWispFetch = window.__gdWispFetch;
+if (typeof __gdNgOriginalWispFetch !== 'function') {
+  console.warn('[gd-ng-resolver] WISP transport unavailable; resolver not installed.');
+  return;
+}
+
+var __gdNgResolved = new Map();
+var __gdNgInflight = new Map();
+
+function __gdNgTimeout(p, ms, label) {
+  var timer;
+  return Promise.race([
+    p,
+    new Promise(function(_, reject) {
+      timer = setTimeout(function() {
+        reject(new Error(label + ' timed out after ' + ms + 'ms'));
+      }, ms);
+    })
+  ]).finally(function() {
+    clearTimeout(timer);
+  });
+}
+
+function __gdNgSongId(url) {
+  try {
+    var u = new URL(String(url || ''));
+    var host = u.hostname.toLowerCase();
+    if (host !== 'www.newgrounds.com' && host !== 'newgrounds.com') return null;
+    var match = /^\/audio\/download\/(\d{1,12})\/?$/i.exec(u.pathname);
+    return match ? match[1] : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function __gdNgNormalizeUrl(raw) {
+  var s = String(raw || '');
+  s = s
+    .replace(/\\\//g, '/')
+    .replace(/\\u0026/gi, '&')
+    .replace(/&amp;/gi, '&');
+  return s;
+}
+
+function __gdNgExtractMp3(html, songId) {
+  var text = __gdNgNormalizeUrl(html);
+  var re = /https?:\/\/(?:audio|audio-download)\.ngfiles\.com\/[^\s"'<>\\]+?\.mp3(?:\?[^\s"'<>\\]*)?/gi;
+  var matches = [];
+  var match;
+  while ((match = re.exec(text))) {
+    var url = __gdNgNormalizeUrl(match[0]).replace(/[\\),\]}>'".]+$/g, '');
+    if (/^https?:\/\/(?:audio|audio-download)\.ngfiles\.com\//i.test(url)) {
+      matches.push(url);
+    }
+  }
+
+  var unique = [];
+  var seen = Object.create(null);
+  for (var i = 0; i < matches.length; i++) {
+    var u = matches[i];
+    if (!seen[u]) {
+      seen[u] = true;
+      unique.push(u);
+    }
+  }
+
+  if (!unique.length) return null;
+
+  /* Prefer the URL whose path names this exact Geometry Dash song ID. */
+  for (var j = 0; j < unique.length; j++) {
+    try {
+      var p = new URL(unique[j]).pathname;
+      if (new RegExp('(?:^|/)' + songId + '_', 'i').test(p)) return unique[j];
+      if (new RegExp('(?:^|/)' + songId + '\\.', 'i').test(p)) return unique[j];
+    } catch (_) {}
+  }
+
+  return unique[0];
+}
+
+async function __gdNgResolveSong(songId, signal) {
+  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
+  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
+
+  var promise = (async function() {
+    var pageUrl = 'https://www.newgrounds.com/audio/listen/' + songId;
+
+    console.log('[gd-ng-resolver] resolving song ' + songId + ' from ' + pageUrl);
+
+    var pageResponse = await __gdNgTimeout(
+      __gdNgOriginalWispFetch(
+        pageUrl,
+        {
+          method: 'GET',
+          headers: {
+            'Accept': 'text/html,*/*'
+          },
+          signal: signal
+        },
+        pageUrl
+      ),
+      25000,
+      'Newgrounds audio page request'
+    );
+
+    if (!pageResponse || pageResponse.status < 200 || pageResponse.status >= 300) {
+      throw new Error('Newgrounds audio page returned HTTP ' + String(pageResponse && pageResponse.status || 0));
+    }
+
+    var html = await __gdNgTimeout(pageResponse.text(), 25000, 'Newgrounds audio page read');
+    var mp3Url = __gdNgExtractMp3(html, songId);
+
+    if (!mp3Url) {
+      throw new Error('No current NGFiles MP3 URL found for song ' + songId);
+    }
+
+    console.log('[gd-ng-resolver] song ' + songId + ' -> ' + mp3Url);
+    __gdNgResolved.set(songId, mp3Url);
+    return mp3Url;
+  })().finally(function() {
+    __gdNgInflight.delete(songId);
+  });
+
+  __gdNgInflight.set(songId, promise);
+  return promise;
+}
+
+function __gdNgBuildReplacementInput(input, mp3Url) {
+  if (typeof input === 'string') return mp3Url;
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    try { return new Request(mp3Url, input); }
+    catch (_) { return mp3Url; }
+  }
+  return mp3Url;
+}
+
+window.__gdResolveNgSongUrl = __gdNgResolveSong;
+window.__gdNgResolvedSongUrls = __gdNgResolved;
+
+window.__gdWispFetch = async function(input, init, target) {
+  var raw = String(
+    target ||
+    (typeof input === 'string' ? input : (input && input.url)) ||
+    ''
+  );
+
+  var songId = __gdNgSongId(raw);
+  if (!songId) {
+    return __gdNgOriginalWispFetch.apply(this, arguments);
+  }
+
+  var method = String(
+    (init && init.method) ||
+    (input && input.method) ||
+    'GET'
+  ).toUpperCase();
+
+  /* The WASM custom-song path uses GET. Do not interfere with unrelated
+     methods; leave those on the original transport. */
+  if (method !== 'GET' && method !== 'HEAD') {
+    return __gdNgOriginalWispFetch.apply(this, arguments);
+  }
+
+  try {
+    var signal = init && init.signal;
+    var mp3Url = await __gdNgResolveSong(songId, signal);
+    var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+
+    console.log('[gd-ng-resolver] replacing legacy URL for song ' + songId);
+
+    return __gdNgOriginalWispFetch(
+      replacementInput,
+      init,
+      mp3Url
+    );
+  } catch (error) {
+    console.warn('[gd-ng-resolver] resolution failed for song ' + songId + '; falling back to original URL:', error);
+    return __gdNgOriginalWispFetch.apply(this, arguments);
+  }
+};
+
+console.log('[gd-ng-resolver] dynamic Newgrounds song resolver installed');
+})();
+
 </script>
 <script>
 window.__framed=window.self!==window.top;
