@@ -94,10 +94,31 @@ jobs:
               return;
             }
 
+            // The artifact is untrusted: prove its PR number is associated with
+            // the exact commit that triggered this workflow_run before using it.
+            const { data: associatedPRs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: run.head_sha
+            });
+            const associatedPR = associatedPRs.find(candidate =>
+              candidate.number === metadata.pr_number &&
+              candidate.head?.sha === metadata.head_sha &&
+              candidate.head?.ref === metadata.head_branch &&
+              candidate.head?.repo?.full_name === metadata.head_repository &&
+              candidate.base?.repo?.full_name === metadata.base_repository &&
+              candidate.base?.ref === metadata.base_branch
+            );
+
+            if (!associatedPR) {
+              core.setFailed("The artifact PR number is not associated with the workflow run commit; refusing to deploy.");
+              return;
+            }
+
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              pull_number: metadata.pr_number
+              pull_number: associatedPR.number
             });
 
             if (
@@ -185,6 +206,25 @@ jobs:
             --branch=${{ needs.resolve.outputs.branch }}
             --commit-hash=${{ needs.resolve.outputs.sha }}
             --commit-message="Preview for PR #${{ needs.resolve.outputs.number }}"
+
+      # Deployment is not atomic with the GitHub SHA check. Recheck afterward so
+      # an older run never publishes a link claiming to represent a newer commit.
+      - name: Confirm deployed preview is still current
+        uses: actions/github-script@v8
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: Number(process.env.PR_NUMBER)
+            });
+
+            if (pr.state !== "open" || pr.head?.sha !== process.env.EXPECTED_SHA) {
+              core.setFailed("A newer commit arrived during deployment; refusing to publish a stale preview link.");
+            }
 
       - name: Publish or update the preview link
         uses: actions/github-script@v8
