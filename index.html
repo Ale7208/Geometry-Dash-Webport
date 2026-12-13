@@ -244,19 +244,45 @@ if (typeof __gdNgOriginalWispFetch !== 'function') {
 
 var __gdNgResolved = new Map();
 var __gdNgInflight = new Map();
+var __gdNgGeneration = new Map();
 var __gdNgCacheTtl = 10 * 60 * 1000;
+var __gdNgCacheMax = 128;
 
-function __gdNgTimeout(p, ms, label) {
-  var timer;
-  return Promise.race([
-    p,
-    new Promise(function(_, reject) {
-      timer = setTimeout(function() {
-        reject(new Error(label + ' timed out after ' + ms + 'ms'));
-      }, ms);
-    })
-  ]).finally(function() {
-    clearTimeout(timer);
+function __gdNgPruneCache() {
+  var now = Date.now();
+  __gdNgResolved.forEach(function(entry, key) {
+    if (!entry || entry.expiresAt <= now) __gdNgResolved.delete(key);
+  });
+  while (__gdNgResolved.size > __gdNgCacheMax) {
+    var oldestKey = __gdNgResolved.keys().next().value;
+    __gdNgResolved.delete(oldestKey);
+  }
+}
+
+function __gdNgWithTimeout(task, ms, label) {
+  var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  return new Promise(function(resolve, reject) {
+    var settled = false;
+    var timer = setTimeout(function() {
+      if (settled) return;
+      settled = true;
+      if (controller) controller.abort();
+      reject(new Error(label + ' timed out after ' + ms + 'ms'));
+    }, ms);
+
+    Promise.resolve().then(function() {
+      return task(controller ? controller.signal : undefined);
+    }).then(function(value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    }, function(error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
   });
 }
 
@@ -312,43 +338,55 @@ function __gdNgExtractMp3(html, songId) {
 }
 
 async function __gdNgResolveSong(songId, signal, forceRefresh) {
+  __gdNgPruneCache();
+
   var cached = __gdNgResolved.get(songId);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.url;
   if (cached) __gdNgResolved.delete(songId);
-  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
 
-  var promise = (async function() {
+  if (!forceRefresh && __gdNgInflight.has(songId)) {
+    return __gdNgInflight.get(songId);
+  }
+
+  var generation = (__gdNgGeneration.get(songId) || 0) + 1;
+  __gdNgGeneration.set(songId, generation);
+
+  var promise;
+  promise = (async function() {
     var pageUrl = 'https://www.newgrounds.com/audio/listen/' + songId;
     console.log('[gd-ng-resolver] resolving song ' + songId + ' from ' + pageUrl);
 
-    var pageResponse = await __gdNgTimeout(
-      __gdNgOriginalWispFetch(pageUrl, {
+    var html = await __gdNgWithTimeout(async function(requestSignal) {
+      var pageResponse = await __gdNgOriginalWispFetch(pageUrl, {
         method: 'GET',
         headers: { 'Accept': 'text/html,*/*' },
-        signal: signal
-      }, pageUrl),
-      25000,
-      'Newgrounds audio page request'
-    );
+        signal: requestSignal
+      }, pageUrl);
 
-    if (!pageResponse || pageResponse.status < 200 || pageResponse.status >= 300) {
-      throw new Error('Newgrounds audio page returned HTTP ' + String(pageResponse && pageResponse.status || 0));
-    }
+      if (!pageResponse || pageResponse.status < 200 || pageResponse.status >= 300) {
+        throw new Error('Newgrounds audio page returned HTTP ' + String(pageResponse && pageResponse.status || 0));
+      }
+      return await pageResponse.text();
+    }, 25000, 'Newgrounds audio page request');
 
-    var html = await __gdNgTimeout(pageResponse.text(), 25000, 'Newgrounds audio page read');
     var mp3Url = __gdNgExtractMp3(html, songId);
     if (!mp3Url) {
       throw new Error('No MP3 URL matching Newgrounds song ' + songId + ' was found');
     }
 
-    __gdNgResolved.set(songId, {
-      url: mp3Url,
-      expiresAt: Date.now() + __gdNgCacheTtl
-    });
+    if (__gdNgGeneration.get(songId) === generation) {
+      __gdNgResolved.set(songId, {
+        url: mp3Url,
+        expiresAt: Date.now() + __gdNgCacheTtl
+      });
+      __gdNgPruneCache();
+    }
     console.log('[gd-ng-resolver] resolved song ' + songId);
     return mp3Url;
   })().finally(function() {
-    __gdNgInflight.delete(songId);
+    if (__gdNgInflight.get(songId) === promise) {
+      __gdNgInflight.delete(songId);
+    }
   });
 
   __gdNgInflight.set(songId, promise);
@@ -377,29 +415,41 @@ window.__gdWispFetch = async function(input, init, target) {
     return __gdNgOriginalWispFetch.apply(this, arguments);
   }
 
-  var signal = init && init.signal;
+  var signal = (init && init.signal) || (input && input.signal);
   try {
     var mp3Url = await __gdNgResolveSong(songId, signal, false);
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-    var response;
+    var firstResponse = null;
+    var firstError = null;
+
     try {
-      response = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
-    } catch (firstError) {
-      __gdNgResolved.delete(songId);
-      mp3Url = await __gdNgResolveSong(songId, signal, true);
-      replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-      return await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+      firstResponse = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    } catch (error) {
+      if (signal && signal.aborted) throw error;
+      firstError = error;
     }
 
-    if (response && response.status >= 400) {
-      __gdNgResolved.delete(songId);
-      mp3Url = await __gdNgResolveSong(songId, signal, true);
-      replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-      return await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    if (!firstError && firstResponse && firstResponse.status < 400) {
+      return firstResponse;
     }
-    return response;
+
+    console.warn('[gd-ng-resolver] resolved MP3 failed for song ' + songId +
+      (firstError ? ': ' + firstError.message : ' with HTTP ' + String(firstResponse && firstResponse.status || 0)) +
+      '; refreshing once.');
+
+    __gdNgResolved.delete(songId);
+    mp3Url = await __gdNgResolveSong(songId, signal, true);
+    replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+
+    var retryResponse = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
+    if (!retryResponse || retryResponse.status >= 400) {
+      throw new Error('Refreshed Newgrounds MP3 returned HTTP ' +
+        String(retryResponse && retryResponse.status || 0));
+    }
+    return retryResponse;
   } catch (error) {
-    console.warn('[gd-ng-resolver] resolution/download failed for song ' + songId + '; falling back to original URL:', error);
+    console.warn('[gd-ng-resolver] resolution/download failed for song ' + songId +
+      '; falling back to original Newgrounds route:', error);
     return __gdNgOriginalWispFetch.apply(this, arguments);
   }
 };
