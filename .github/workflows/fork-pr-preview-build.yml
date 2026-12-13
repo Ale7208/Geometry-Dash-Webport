@@ -1,4 +1,4 @@
-name: Build Cloudflare PR preview
+name: Build Cloudflare fork PR preview
 
 on:
   pull_request:
