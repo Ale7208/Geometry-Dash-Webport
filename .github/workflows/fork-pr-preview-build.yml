@@ -24,6 +24,23 @@ jobs:
           persist-credentials: false
 
       # This job only packages static files. It never executes code from the PR.
+      - name: Validate source files before packaging
+        run: |
+          set -euo pipefail
+
+          for file in index.html sw.js; do
+            if [ -L "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::$file must be a regular file, not a symlink."
+              exit 1
+            fi
+          done
+
+          total_bytes="$(du -cb index.html sw.js | awk 'END {print $1}')"
+          if [ "$total_bytes" -gt 10485760 ]; then
+            echo "::error::Preview source files exceed the 10 MiB safety limit."
+            exit 1
+          fi
+
       - name: Create preview metadata
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -35,6 +52,7 @@ jobs:
           BUILD_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          rm -f preview-metadata.json
           jq -n \
             --argjson pr_number "$PR_NUMBER" \
             --arg head_repository "$HEAD_REPOSITORY" \
