@@ -3,7 +3,7 @@ name: Deploy Cloudflare PR preview
 on:
   workflow_run:
     workflows:
-      - Build Cloudflare PR preview
+      - Build Cloudflare fork PR preview
     types: [completed]
 
 permissions:
