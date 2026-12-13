@@ -1,4 +1,4 @@
-name: Deploy Cloudflare PR preview
+name: Deploy Cloudflare fork PR preview
 
 on:
   workflow_run:
@@ -12,12 +12,8 @@ permissions:
   pull-requests: read
   issues: write
 
-concurrency:
-  group: cloudflare-pr-preview-deploy-${{ github.event.workflow_run.id }}
-  cancel-in-progress: false
-
 jobs:
-  deploy:
+  resolve:
     if: >-
       github.event.workflow_run.name == 'Build Cloudflare fork PR preview' &&
       github.event.workflow_run.event == 'pull_request' &&
@@ -26,66 +22,21 @@ jobs:
       github.event.workflow_run.head_repository.full_name != github.repository &&
       github.event.workflow_run.head_sha != ''
     runs-on: ubuntu-latest
+    outputs:
+      number: \${{ steps.pr.outputs.number }}
+      branch: \${{ steps.pr.outputs.branch }}
+      sha: \${{ steps.pr.outputs.sha }}
     steps:
-      - name: Verify the pull request is still current
-        id: pr
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const run = context.payload.workflow_run;
-            const headRepository = run.head_repository?.full_name;
-            const headBranch = run.head_branch;
-            const headSha = run.head_sha;
-
-            if (!headRepository || !headBranch || !headSha) {
-              core.setFailed("The completed build is missing its head repository, branch, or commit SHA.");
-              return;
-            }
-
-            // workflow_run.pull_requests is not reliable for fork PRs and may be empty.
-            // Resolve the PR from its source repository and branch, then verify the exact SHA.
-            const headOwner = headRepository.split("/")[0];
-            const { data: pullRequests } = await github.rest.pulls.list({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "open",
-              head: `${headOwner}:${headBranch}`,
-              base: "main",
-              per_page: 100
-            });
-
-            const matches = pullRequests.filter(pr =>
-              pr.state === "open" &&
-              pr.head?.sha === headSha &&
-              pr.head?.repo?.full_name === headRepository &&
-              pr.base?.repo?.full_name === context.payload.repository.full_name &&
-              pr.base?.ref === "main"
-            );
-
-            if (matches.length !== 1) {
-              core.setFailed(
-                matches.length === 0
-                  ? "No open PR matches the completed build commit; refusing to deploy a stale or unrelated preview."
-                  : "More than one PR matches this build; refusing an ambiguous preview deployment."
-              );
-              return;
-            }
-
-            const pr = matches[0];
-            core.setOutput("number", String(pr.number));
-            core.setOutput("branch", `pr-${pr.number}`);
-            core.setOutput("sha", headSha);
-
-      - name: Download the untrusted preview artifact
+      - name: Download the build artifact
         uses: actions/download-artifact@v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
-          name: pages-preview-${{ steps.pr.outputs.number }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
+          repository: \${{ github.repository }}
+          run-id: \${{ github.event.workflow_run.id }}
+          name: pages-preview-\${{ github.event.workflow_run.id }}
           path: preview-site
 
-      - name: Validate preview contents
+      - name: Validate preview artifact
         run: |
           set -euo pipefail
 
@@ -95,9 +46,9 @@ jobs:
           fi
 
           actual="$(find preview-site -type f -printf '%P\n' | sort)"
-          expected="$(printf 'index.html\nsw.js')"
+          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
           if [ "$actual" != "$expected" ]; then
-            echo "::error::Unexpected preview files. Only index.html and sw.js are allowed."
+            echo "::error::Unexpected preview files. Only index.html, sw.js and preview-metadata.json are allowed."
             printf 'Found:\n%s\n' "$actual"
             exit 1
           fi
@@ -108,33 +59,148 @@ jobs:
             exit 1
           fi
 
+      - name: Verify the pull request is still current
+        id: pr
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require("fs");
+            const run = context.payload.workflow_run;
+            const metadata = JSON.parse(fs.readFileSync("preview-site/preview-metadata.json", "utf8"));
+            const requiredStrings = [
+              "head_repository",
+              "head_branch",
+              "head_sha",
+              "base_repository",
+              "base_branch",
+              "build_run_id"
+            ];
+
+            if (!Number.isSafeInteger(metadata.pr_number) || requiredStrings.some(key =>
+              typeof metadata[key] !== "string" || metadata[key].length === 0
+            )) {
+              core.setFailed("Preview metadata is incomplete or invalid.");
+              return;
+            }
+
+            if (
+              metadata.build_run_id !== String(run.id) ||
+              metadata.head_repository !== run.head_repository?.full_name ||
+              metadata.head_branch !== run.head_branch ||
+              metadata.head_sha !== run.head_sha ||
+              metadata.base_repository !== context.payload.repository.full_name
+            ) {
+              core.setFailed("Preview metadata does not match the completed build run.");
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: metadata.pr_number
+            });
+
+            if (
+              pr.state !== "open" ||
+              pr.head?.sha !== metadata.head_sha ||
+              pr.head?.ref !== metadata.head_branch ||
+              pr.head?.repo?.full_name !== metadata.head_repository ||
+              pr.base?.repo?.full_name !== metadata.base_repository ||
+              pr.base?.ref !== metadata.base_branch
+            ) {
+              core.setFailed("The pull request is closed or no longer matches this build; refusing to deploy a stale preview.");
+              return;
+            }
+
+            core.setOutput("number", String(pr.number));
+            core.setOutput("branch", "pr-" + pr.number);
+            core.setOutput("sha", metadata.head_sha);
+
+  deploy:
+    needs: resolve
+    if: needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cloudflare-pr-preview-\${{ needs.resolve.outputs.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Download the verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: \${{ secrets.GITHUB_TOKEN }}
+          repository: \${{ github.repository }}
+          run-id: \${{ github.event.workflow_run.id }}
+          name: pages-preview-\${{ github.event.workflow_run.id }}
+          path: preview-site
+
+      - name: Revalidate preview artifact
+        run: |
+          set -euo pipefail
+
+          if find preview-site -type l -print -quit | grep -q .; then
+            echo "::error::Preview artifacts must not contain symbolic links."
+            exit 1
+          fi
+
+          actual="$(find preview-site -type f -printf '%P\n' | sort)"
+          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Unexpected preview files."
+            exit 1
+          fi
+
+          total_bytes="$(du -sb preview-site | cut -f1)"
+          if [ "$total_bytes" -gt 10485760 ]; then
+            echo "::error::Preview exceeds the 10 MiB safety limit."
+            exit 1
+          fi
+
+      # A newer commit may have arrived while this job waited for its concurrency slot.
+      - name: Confirm the pull request still points to this commit
+        uses: actions/github-script@v8
+        env:
+          PR_NUMBER: \${{ needs.resolve.outputs.number }}
+          EXPECTED_SHA: \${{ needs.resolve.outputs.sha }}
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: Number(process.env.PR_NUMBER)
+            });
+
+            if (pr.state !== "open" || pr.head?.sha !== process.env.EXPECTED_SHA) {
+              core.setFailed("A newer commit is available for this PR; refusing to deploy an outdated preview.");
+            }
+
       - name: Deploy preview to Cloudflare Pages
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          apiToken: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: \${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4"
           command: >-
             pages deploy preview-site
             --project-name=gd-webport
-            --branch=${{ steps.pr.outputs.branch }}
-            --commit-hash=${{ steps.pr.outputs.sha }}
-            --commit-message="Preview for PR #${{ steps.pr.outputs.number }}"
+            --branch=\${{ needs.resolve.outputs.branch }}
+            --commit-hash=\${{ needs.resolve.outputs.sha }}
+            --commit-message="Preview for PR #\${{ needs.resolve.outputs.number }}"
 
-      - name: Publish preview link in the pull request
+      - name: Publish or update the preview link
         uses: actions/github-script@v8
         env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_NUMBER: \${{ needs.resolve.outputs.number }}
         with:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
-            const marker = "<!-- cloudflare-pr-preview -->";
-            const url = `https://pr-${prNumber}.gd-webport.pages.dev`;
+            const marker = "<!-- cloudflare-fork-pr-preview -->";
+            const previousMarker = "<!-- cloudflare-pr-preview -->";
+            const url = "https://pr-" + prNumber + ".gd-webport.pages.dev";
             const body = [
               marker,
               "## Cloudflare preview",
               "",
-              `[Open the preview deployment](${url})`,
+              "[Open the preview deployment](" + url + ")",
               "",
               "This preview is generated for the current pull request commit and is separate from the production site."
             ].join("\n");
@@ -147,7 +213,8 @@ jobs:
             });
 
             const existing = comments.find(comment =>
-              comment.user?.type === "Bot" && comment.body?.includes(marker)
+              comment.user?.type === "Bot" &&
+              (comment.body?.includes(marker) || comment.body?.includes(previousMarker))
             );
 
             if (existing) {
