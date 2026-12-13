@@ -74,11 +74,11 @@ jobs:
             exit 1
           fi
 
-          actual="$(find preview-site -type f -printf '%P\\n' | sort)"
-          expected="$(printf '%s\\n' index.html preview-metadata.json sw.js | sort)"
+          actual="$(find preview-site -type f -printf '%P\n' | sort)"
+          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::Unexpected preview files. Only index.html, sw.js and preview-metadata.json are allowed."
-            printf 'Found:\\n%s\\n' "$actual"
+            printf 'Found:\n%s\n' "$actual"
             exit 1
           fi
 
@@ -200,8 +200,8 @@ jobs:
             exit 1
           fi
 
-          actual="$(find preview-site -type f -printf '%P\\n' | sort)"
-          expected="$(printf '%s\\n' index.html preview-metadata.json sw.js | sort)"
+          actual="$(find preview-site -type f -printf '%P\n' | sort)"
+          expected="$(printf '%s\n' index.html preview-metadata.json sw.js | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::Unexpected preview files."
             exit 1
@@ -279,7 +279,7 @@ jobs:
               "[Open the preview deployment](" + url + ")",
               "",
               "This preview is generated for the current pull request commit and is separate from the production site."
-            ].join("\\n");
+            ].join("\n");
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
