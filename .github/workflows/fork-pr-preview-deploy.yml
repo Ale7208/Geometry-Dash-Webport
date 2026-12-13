@@ -23,11 +23,42 @@ jobs:
       github.event.workflow_run.head_sha != ''
     runs-on: ubuntu-latest
     outputs:
+      deploy: ${{ steps.classify.outputs.is_fork }}
       number: ${{ steps.pr.outputs.number }}
       branch: ${{ steps.pr.outputs.branch }}
       sha: ${{ steps.pr.outputs.sha }}
     steps:
+      - name: Classify the associated pull request
+        id: classify
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const associatedPRs = await github.paginate(
+              github.rest.repos.listPullRequestsAssociatedWithCommit,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: run.head_sha,
+                per_page: 100
+              }
+            );
+
+            const matchingPR = associatedPRs.find(pr =>
+              pr.head?.sha === run.head_sha &&
+              pr.base?.repo?.full_name === context.payload.repository.full_name
+            );
+
+            if (!matchingPR) {
+              core.setFailed("No pull request is associated with the completed preview build commit.");
+              return;
+            }
+
+            const isFork = matchingPR.head?.repo?.full_name !== matchingPR.base?.repo?.full_name;
+            core.setOutput("is_fork", String(isFork));
+
       - name: Download the build artifact
+        if: steps.classify.outputs.is_fork == 'true'
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -37,6 +68,7 @@ jobs:
           path: preview-site
 
       - name: Validate preview artifact
+        if: steps.classify.outputs.is_fork == 'true'
         run: |
           set -euo pipefail
 
@@ -61,6 +93,7 @@ jobs:
 
       - name: Verify the pull request is still current
         id: pr
+        if: steps.classify.outputs.is_fork == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -142,7 +175,7 @@ jobs:
 
   deploy:
     needs: resolve
-    if: needs.resolve.result == 'success'
+    if: needs.resolve.result == 'success' && needs.resolve.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     concurrency:
       group: cloudflare-pr-preview-${{ needs.resolve.outputs.number }}
