@@ -23,17 +23,17 @@ jobs:
       github.event.workflow_run.head_sha != ''
     runs-on: ubuntu-latest
     outputs:
-      number: \${{ steps.pr.outputs.number }}
-      branch: \${{ steps.pr.outputs.branch }}
-      sha: \${{ steps.pr.outputs.sha }}
+      number: ${{ steps.pr.outputs.number }}
+      branch: ${{ steps.pr.outputs.branch }}
+      sha: ${{ steps.pr.outputs.sha }}
     steps:
       - name: Download the build artifact
         uses: actions/download-artifact@v4
         with:
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-          repository: \${{ github.repository }}
-          run-id: \${{ github.event.workflow_run.id }}
-          name: pages-preview-\${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: pages-preview-${{ github.event.workflow_run.id }}
           path: preview-site
 
       - name: Validate preview artifact
@@ -121,16 +121,16 @@ jobs:
     if: needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     concurrency:
-      group: cloudflare-pr-preview-\${{ needs.resolve.outputs.number }}
+      group: cloudflare-pr-preview-${{ needs.resolve.outputs.number }}
       cancel-in-progress: true
     steps:
       - name: Download the verified build artifact
         uses: actions/download-artifact@v4
         with:
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-          repository: \${{ github.repository }}
-          run-id: \${{ github.event.workflow_run.id }}
-          name: pages-preview-\${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: pages-preview-${{ github.event.workflow_run.id }}
           path: preview-site
 
       - name: Revalidate preview artifact
@@ -159,8 +159,8 @@ jobs:
       - name: Confirm the pull request still points to this commit
         uses: actions/github-script@v8
         env:
-          PR_NUMBER: \${{ needs.resolve.outputs.number }}
-          EXPECTED_SHA: \${{ needs.resolve.outputs.sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
         with:
           script: |
             const { data: pr } = await github.rest.pulls.get({
@@ -176,20 +176,20 @@ jobs:
       - name: Deploy preview to Cloudflare Pages
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: \${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4"
           command: >-
             pages deploy preview-site
             --project-name=gd-webport
-            --branch=\${{ needs.resolve.outputs.branch }}
-            --commit-hash=\${{ needs.resolve.outputs.sha }}
-            --commit-message="Preview for PR #\${{ needs.resolve.outputs.number }}"
+            --branch=${{ needs.resolve.outputs.branch }}
+            --commit-hash=${{ needs.resolve.outputs.sha }}
+            --commit-message="Preview for PR #${{ needs.resolve.outputs.number }}"
 
       - name: Publish or update the preview link
         uses: actions/github-script@v8
         env:
-          PR_NUMBER: \${{ needs.resolve.outputs.number }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
         with:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
