@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloudflare-pr-preview-build-\${{ github.event.pull_request.number }}
+  group: cloudflare-pr-preview-build-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -19,20 +19,20 @@ jobs:
       - name: Check out the pull request
         uses: actions/checkout@v4
         with:
-          repository: \${{ github.event.pull_request.head.repo.full_name }}
-          ref: \${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # This job only packages static files. It never executes code from the PR.
       - name: Create preview metadata
         env:
-          PR_NUMBER: \${{ github.event.pull_request.number }}
-          HEAD_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name }}
-          HEAD_BRANCH: \${{ github.event.pull_request.head.ref }}
-          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
-          BASE_REPOSITORY: \${{ github.event.pull_request.base.repo.full_name }}
-          BASE_BRANCH: \${{ github.event.pull_request.base.ref }}
-          BUILD_RUN_ID: \${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          BUILD_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           jq -n \
@@ -56,7 +56,7 @@ jobs:
       - name: Upload static preview files
         uses: actions/upload-artifact@v4
         with:
-          name: pages-preview-\${{ github.run_id }}
+          name: pages-preview-${{ github.run_id }}
           path: |
             index.html
             sw.js
