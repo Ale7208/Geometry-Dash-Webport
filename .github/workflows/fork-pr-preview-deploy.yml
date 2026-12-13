@@ -96,11 +96,15 @@ jobs:
 
             // The artifact is untrusted: prove its PR number is associated with
             // the exact commit that triggered this workflow_run before using it.
-            const { data: associatedPRs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              commit_sha: run.head_sha
-            });
+            const associatedPRs = await github.paginate(
+              github.rest.repos.listPullRequestsAssociatedWithCommit,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: run.head_sha,
+                per_page: 100
+              }
+            );
             const associatedPR = associatedPRs.find(candidate =>
               candidate.number === metadata.pr_number &&
               candidate.head?.sha === metadata.head_sha &&
