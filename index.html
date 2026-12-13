@@ -386,6 +386,9 @@ async function __gdNgResolveSong(songId, signal, forceRefresh) {
   })().finally(function() {
     if (__gdNgInflight.get(songId) === promise) {
       __gdNgInflight.delete(songId);
+      if (__gdNgGeneration.get(songId) === generation) {
+        __gdNgGeneration.delete(songId);
+      }
     }
   });
 
