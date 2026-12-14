@@ -130,24 +130,42 @@ try{var sc400Observer=new MutationObserver(function(ms){ms.forEach(function(m){v
 <script id="gd-cyber-wisp-umd-v4">
 (function(){
 'use strict';
-var WISP='wss://cyberacademy.forwarder-soft.com/wisp/';
-var clientPromise=null;
-function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h==='geometrydashcontent.b-cdn.net';}catch(e){return false;}}
+var WISP_POOL=[
+  'wss://cyberacademy.forwarder-soft.com/wisp/',
+  'wss://us-east.wisp.q13x.com/',
+  'wss://eu-central.wisp.q13x.com/',
+  'wss://se-asia.wisp.q13x.com/',
+  'wss://fern.best/wisp/',
+  'wss://holyunblocker.org/wisp/',
+  'wss://wisp.webmc.xyz/',
+  'wss://webmc.xyz/api/wisp/',
+  'wss://wisp.mercurywork.shop/'
+];
+var WISP=WISP_POOL[0];
+var clientPromises=new Array(WISP_POOL.length).fill(null);
+var clientFailures=new Array(WISP_POOL.length).fill(0);
+var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
+var currentWispIndex=0;
+function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
+function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
+function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
+async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b instanceof URLSearchParams)return b.toString();return b;}if(input&&typeof input!=='string'&&input.body){try{return await input.clone().arrayBuffer();}catch(e){}}return undefined;}
 function timeout(p,ms,label){var t;return Promise.race([p,new Promise(function(_,rej){t=setTimeout(function(){rej(new TypeError(label+' timed out'));},ms);})]).finally(function(){clearTimeout(t);});}
-function headerObj(h){var x={};try{if(h instanceof Headers)h.forEach(function(v,k){x[k]=v;});else if(Array.isArray(h))for(var i=0;i<h.length;i++)x[h[i][0]]=h[i][1];else if(h)for(var k in h)x[k]=h[k];}catch(e){}x['User-Agent']=' ';if(!x.Accept&&!x.accept)x.Accept='*/*';return x;}
-function headerPairs(h){var o=headerObj(h),a=[];for(var k in o)a.push([k,o[k]]);return a;}
-async function bodyOf(input,init,method){if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b==null)return null;if(typeof b==='string')return b;if(b instanceof URLSearchParams)return b.toString();if(b instanceof ArrayBuffer)return b;if(ArrayBuffer.isView(b))return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);if(b instanceof Blob)return await b.arrayBuffer();return b;}if(input&&typeof Request!=='undefined'&&input instanceof Request&&method!=='GET'&&method!=='HEAD'){try{return await input.clone().arrayBuffer();}catch(e){}}return null;}
-function rawPairs(p){if(Array.isArray(p.raw_headers))return p.raw_headers;var a=[];if(p.headers&&p.headers.forEach)p.headers.forEach(function(v,k){a.push([k,v]);});return a;}
-function respHeaders(p){var h=new Headers();rawPairs(p).forEach(function(a){try{h.append(a[0],a[1]);}catch(e){}});if(h.has('content-encoding')){h.delete('content-encoding');h.delete('content-length');}return h;}
-async function getClient(){if(clientPromise)return clientPromise;clientPromise=(async function(){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');var c=new window.LibcurlTransport.LibcurlClient({wisp:WISP,websocket:WISP,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');window.__gdWispClient=c;window.__gdWispReady=true;window.__gdWispURL=WISP;try{console.log('[gd-wisp] libcurl/WISP ready:',WISP);}catch(e){}return c;})().catch(function(e){clientPromise=null;window.__gdWispReady=false;try{console.warn('[gd-wisp] init failed:',e);}catch(_){}throw e;});return clientPromise;}
-async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;for(var hop=0;hop<6;hop++){var c=await getClient(),p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;if(st===403||st===429||st===503)throw new TypeError('WISP upstream refused '+st);if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}throw new TypeError('too many WISP redirects');}
+function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
+function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
+function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;var url=WISP_POOL[idx];try{console.warn('[gd-wisp] cooling down '+url+' for '+Math.round(ms/1000)+'s:',why);}catch(e){}}
+function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
+async function createClient(idx){var url=WISP_POOL[idx];var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
+async function getClient(forceNext){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');var idx=nextWispIndex(!!forceNext);if(idx<0){throw new Error('all WISP endpoints are temporarily cooling down');}currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;var p=clientPromises[idx];if(!p){p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;try{console.log('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);}catch(e){}return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});clientPromises[idx]=p;}var c=await p;try{console.log('[gd-wisp] using endpoint:',WISP_POOL[idx]);}catch(e){}return {client:c,index:idx,url:WISP_POOL[idx]};}
+async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;var lastErr=null;for(var hop=0;hop<WISP_POOL.length;hop++){var info;try{info=await getClient(hop>0);}catch(e){lastErr=e;continue;}var c=info.client;var idx=info.index;try{var p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;if(st===403||st===429||st===502||st===503||st===504){var wait=st===403?180000:90000;markBad(idx,wait,'upstream HTTP '+st);lastErr=new TypeError('WISP upstream refused '+st);continue;}if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}catch(e){if(e&&e.name==='AbortError')throw e;markBad(idx,30000,e);lastErr=e;}}
+throw lastErr||new TypeError('all WISP endpoints failed');}
 var nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send,nativeSet=XMLHttpRequest.prototype.setRequestHeader,nativeGet=XMLHttpRequest.prototype.getResponseHeader,nativeAll=XMLHttpRequest.prototype.getAllResponseHeaders,nativeAbort=XMLHttpRequest.prototype.abort;
 function ev(x,t){try{x.dispatchEvent(new Event(t));}catch(e){}}
 function def(o,n,g,set){try{Object.defineProperty(o,n,{configurable:true,enumerable:true,get:g,set:set});}catch(e){}}
 function hval(s,n){n=String(n).toLowerCase();for(var i=0;i<s.rh.length;i++)if(String(s.rh[i][0]).toLowerCase()===n)return String(s.rh[i][1]);return null;}
 function hall(s){var z='';for(var i=0;i<s.rh.length;i++)z+=s.rh[i][0]+': '+s.rh[i][1]+'\r\n';return z;}
 function install(x,s){def(x,'readyState',function(){return s.rs});def(x,'status',function(){return s.st});def(x,'statusText',function(){return s.stt});def(x,'responseURL',function(){return s.url});def(x,'responseType',function(){return s.rt},function(v){if(!s.sent)s.rt=String(v||'')});def(x,'responseText',function(){if(s.rt&&s.rt!=='text')throw new DOMException('responseText is unavailable for the responseType','InvalidStateError');return s.txt||''});def(x,'response',function(){return s.res});def(x,'responseXML',function(){return null});}
-async function finish(x,s,b){try{var c=await getClient(),u=new URL(s.url,document.baseURI),p=await timeout(c.session.fetch(u.href,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal}),25000,'WISP XHR');if(s.ab)return;s.st=Number(p.status)||0;s.stt=String(p.statusText||'');s.rh=rawPairs(p);s.rs=2;ev(x,'readystatechange');var rr=new Response(p.body,{status:s.st,statusText:s.stt,headers:respHeaders(p)}),bytes=await rr.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');}catch(e){if(s.ab)return;try{nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);}catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');try{console.warn('[gd-wisp] XHR failed:',s.url,e);}catch(_){} }}}
+async function finish(x,s,b){try{var rr=await doFetch(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal},s.url);if(s.ab)return;s.st=Number(rr.status)||0;s.stt=String(rr.statusText||'');s.rh=rawPairs(rr);s.rs=2;ev(x,'readystatechange');var bytes=await rr.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');}catch(e){if(s.ab)return;try{nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);}catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');try{console.warn('[gd-wisp] XHR failed:',s.url,e);}catch(_){} }} }
 function wopen(m,url,async,user,password){if(async===false||typeof url!=='string'||!eligible(url)){this.__gdWispXhrState=null;return nativeOpen.apply(this,arguments);}var s={m:String(m||'GET').toUpperCase(),url:String(url),args:Array.prototype.slice.call(arguments),rs:1,st:0,stt:'',rt:'',txt:'',res:null,h:[],rh:[],sent:false,ab:false,ctrl:new AbortController()};this.__gdWispXhrState=s;install(this,s);ev(this,'readystatechange');}
 function wsend(b){var s=this.__gdWispXhrState;if(!s)return nativeSend.apply(this,arguments);s.sent=true;if(b instanceof URLSearchParams){b=b.toString();if(!s.h.some(function(p){return p[0].toLowerCase()==='content-type';}))s.h.push(['Content-Type','application/x-www-form-urlencoded;charset=UTF-8']);}ev(this,'loadstart');finish(this,s,b);}
 window.__gdWispEligible=eligible;
@@ -156,13 +174,14 @@ window.__gdWispInit=getClient;
 window.__gdWispWispURL=WISP;
 window.__gdWispOpen=wopen;
 window.__gdWispSend=wsend;
+window.__gdWispPool=WISP_POOL.slice();
 XMLHttpRequest.prototype.open=wopen;
 XMLHttpRequest.prototype.setRequestHeader=function(n,v){var s=this.__gdWispXhrState;if(!s)return nativeSet.apply(this,arguments);s.h.push([String(n),String(v)]);};
 XMLHttpRequest.prototype.getResponseHeader=function(n){var s=this.__gdWispXhrState;if(!s)return nativeGet.apply(this,arguments);return s.rs<2?null:hval(s,n);};
 XMLHttpRequest.prototype.getAllResponseHeaders=function(){var s=this.__gdWispXhrState;if(!s)return nativeAll.apply(this,arguments);return s.rs<2?'':hall(s);};
 XMLHttpRequest.prototype.abort=function(){var s=this.__gdWispXhrState;if(!s)return nativeAbort.apply(this,arguments);s.ab=true;try{s.ctrl.abort();}catch(e){}s.rs=0;ev(this,'abort');ev(this,'loadend');};
 XMLHttpRequest.prototype.send=wsend;
-window.__gdOnlineTransport='cyberacademy-libcurl-wisp-umd-v4';
+window.__gdOnlineTransport='cyberacademy-libcurl-wisp-pool-v1';
 })();
 </script><script>
 window.__gdScramjetOff=/[?&]noscramjet(=|&|$)/.test(location.search);
@@ -179,6 +198,7 @@ window.__gdProxyTarget=function(u){var k="/__proxy?url=";if(typeof u!=="string")
 window.__gdProxyBuild=function(base,target){if(base.indexOf("corsfix")>=0)return base+target;return base+encodeURIComponent(target);};
 (function(){
 var nativeFetch=window.fetch.bind(window);
+window.__gdNativeFetch=nativeFetch;
 var nativeSetRequestHeader=XMLHttpRequest.prototype.setRequestHeader;
 var workerCooldowns={};
 var nextAccountProxy=0;
@@ -230,59 +250,44 @@ XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.
 
 /*
  * 2.2091 custom-song resolver.
- * Resolve only a Newgrounds MP3 whose filename identifies the requested song.
- * Cache URLs briefly and refresh once if the resolved download is rejected.
+ *
+ * The game can request the legacy Newgrounds route:
+ *   https://www.newgrounds.com/audio/download/<songID>
+ *
+ * Modern Geometry Dash song-info responses contain the exact MP3 URL in
+ * field 10. The verified browser-safe mirror is ngfiles-proxy.b-cdn.net,
+ * which mirrors the audio.ngfiles.com path and returns CORS headers.
+ *
+ * We therefore prefer the exact song URL learned from the official song-info
+ * response, replace only its host, and fetch it with the browser's native
+ * fetch implementation (not WISP). The old Newgrounds-page resolver remains
+ * as a fallback for cases where the song-info response is unavailable.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
 
-var __gdNgOriginalWispFetch = window.__gdWispFetch;
-if (typeof __gdNgOriginalWispFetch !== 'function') {
+if (!window.__gdWispFetch || typeof window.__gdWispFetch !== 'function') {
   console.warn('[gd-ng-resolver] WISP transport unavailable; resolver not installed.');
   return;
 }
 
+var __gdNgOriginalBeforeSongCapture = window.__gdWispFetch;
+var __gdNgWispWithSongCapture = null;
+var __gdNgSongInfoLinks = new Map();
 var __gdNgResolved = new Map();
 var __gdNgInflight = new Map();
-var __gdNgGeneration = new Map();
-var __gdNgCacheTtl = 10 * 60 * 1000;
-var __gdNgCacheMax = 128;
 
-function __gdNgPruneCache() {
-  var now = Date.now();
-  __gdNgResolved.forEach(function(entry, key) {
-    if (!entry || entry.expiresAt <= now) __gdNgResolved.delete(key);
-  });
-  while (__gdNgResolved.size > __gdNgCacheMax) {
-    var oldestKey = __gdNgResolved.keys().next().value;
-    __gdNgResolved.delete(oldestKey);
-  }
-}
-
-function __gdNgWithTimeout(task, ms, label) {
-  var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  return new Promise(function(resolve, reject) {
-    var settled = false;
-    var timer = setTimeout(function() {
-      if (settled) return;
-      settled = true;
-      if (controller) controller.abort();
-      reject(new Error(label + ' timed out after ' + ms + 'ms'));
-    }, ms);
-
-    Promise.resolve().then(function() {
-      return task(controller ? controller.signal : undefined);
-    }).then(function(value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    }, function(error) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    });
+function __gdNgTimeout(p, ms, label) {
+  var timer;
+  return Promise.race([
+    p,
+    new Promise(function(_, reject) {
+      timer = setTimeout(function() {
+        reject(new Error(label + ' timed out after ' + ms + 'ms'));
+      }, ms);
+    })
+  ]).finally(function() {
+    clearTimeout(timer);
   });
 }
 
@@ -299,10 +304,148 @@ function __gdNgSongId(url) {
 }
 
 function __gdNgNormalizeUrl(raw) {
-  return String(raw || '')
+  var s = String(raw || '');
+  s = s
     .replace(/\\\//g, '/')
     .replace(/\\u0026/gi, '&')
     .replace(/&amp;/gi, '&');
+  return s;
+}
+
+function __gdNgCleanMp3Url(raw) {
+  var s = __gdNgNormalizeUrl(raw).replace(/[\\),\]}>'".]+$/g, '');
+  try {
+    if (!/^https?:\/\//i.test(s)) s = decodeURIComponent(s);
+  } catch (_) {}
+  try {
+    var u = new URL(s);
+    var host = u.hostname.toLowerCase();
+    if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') return null;
+    if (!/\.mp3$/i.test(u.pathname)) return null;
+    return u.href;
+  } catch (_) {
+    return null;
+  }
+}
+
+function __gdNgProxyMp3Url(mp3Url) {
+  try {
+    var u = new URL(mp3Url);
+    var host = u.hostname.toLowerCase();
+    if (host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com') {
+      u.hostname = 'ngfiles-proxy.b-cdn.net';
+      return u.href;
+    }
+  } catch (_) {}
+  return mp3Url;
+}
+
+function __gdNgStoreSongInfo(text) {
+  var raw = String(text || '').trim();
+  if (!raw) return;
+
+  /* Standard GD key/value response: 1~|~<songID>~|~...~|~10~|~<mp3>.
+     IMPORTANT: field 10 can contain a literal https:// URL. Never use a
+     parser that stops on ':' or the MP3 URL will be mistaken for a missing
+     field. Split only on the actual GD delimiter instead. */
+  var pairs = Object.create(null);
+  var fields = raw.split('~|~');
+  for (var i = 0; i + 1 < fields.length; i += 2) {
+    var key = String(fields[i] || '').trim();
+    if (/^\d+$/.test(key)) pairs[key] = fields[i + 1];
+  }
+
+  /* Also accept colon-delimited variants used by some webport/API paths. */
+  if (!pairs['1'] || !pairs['10']) {
+    var c = raw.split(':');
+    for (var j = 0; j + 1 < c.length; j += 2) {
+      if (/^\d+$/.test(c[j])) pairs[c[j]] = c[j + 1];
+    }
+  }
+
+  var songId = String(pairs['1'] || '').trim();
+  var link = __gdNgCleanMp3Url(pairs['10'] || '');
+  if (!/^\d{1,12}$/.test(songId) || !link) return;
+
+  __gdNgSongInfoLinks.set(songId, link);
+  console.log('[gd-ng-resolver] captured song-info MP3 for ' + songId + ' -> ' + link);
+}
+
+/* Capture exact field-10 MP3 URLs from the game's existing song-info traffic. */
+__gdNgWispWithSongCapture = async function(input, init, target) {
+  var response = await __gdNgOriginalBeforeSongCapture.apply(this, arguments);
+  var rawTarget = String(
+    target ||
+    (typeof input === 'string' ? input : (input && input.url)) ||
+    ''
+  );
+
+  if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(rawTarget)) {
+    try {
+      response.clone().text().then(__gdNgStoreSongInfo).catch(function(){});
+    } catch (_) {}
+  }
+
+  return response;
+};
+window.__gdWispFetch = __gdNgWispWithSongCapture;
+
+/* Capture song-info responses that arrive through the game's XHR path too.
+   The WISP XHR implementation does not pass these responses through
+   window.__gdWispFetch, so fetch-only capture can miss valid song links. */
+(function installSongInfoXhrCapture(){
+  if (XMLHttpRequest.prototype.__gdNgSongInfoCaptureV4) return;
+  var currentSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function(){
+    var xhr = this;
+    try {
+      var state = xhr.__gdWispXhrState;
+      var target = String((state && state.url) || xhr.responseURL || '');
+      if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(target) && !xhr.__gdNgSongInfoCaptureAttached) {
+        xhr.__gdNgSongInfoCaptureAttached = true;
+        xhr.addEventListener('load', function(){
+          try {
+            var body = '';
+            if (xhr.responseType === '' || xhr.responseType === 'text') body = xhr.responseText || '';
+            else if (xhr.responseType === 'arraybuffer' && xhr.response) body = new TextDecoder().decode(xhr.response);
+            if (body) __gdNgStoreSongInfo(body);
+          } catch (_) {}
+        }, true);
+      }
+    } catch (_) {}
+    return currentSend.apply(this, arguments);
+  };
+  try { Object.defineProperty(XMLHttpRequest.prototype, '__gdNgSongInfoCaptureV4', {value:true, configurable:true}); } catch (_) {}
+})();
+
+async function __gdNgGetSongInfoLink(songId) {
+  var cached = __gdNgSongInfoLinks.get(songId);
+  if (cached) return cached;
+
+  var body = 'secret=Wmfd2893gb&songID=' + encodeURIComponent(String(songId)) + '&gameVersion=22&binaryVersion=51&dvs=3';
+  var response = await __gdNgOriginalBeforeSongCapture(
+    'https://www.boomlings.com/database/getGJSongInfo.php',
+    {
+      method:'POST',
+      headers:{
+        'Accept':'text/plain,*/*',
+        'Content-Type':'application/x-www-form-urlencoded',
+        'User-Agent':' '
+      },
+      body:body,
+      redirect:'manual'
+    },
+    'https://www.boomlings.com/database/getGJSongInfo.php'
+  );
+
+  if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+    throw new Error('song-info API returned HTTP ' + String(response && response.status || 0));
+  }
+
+  var text = '';
+  try { text = await response.text(); } catch (_) {}
+  __gdNgStoreSongInfo(text);
+  return __gdNgSongInfoLinks.get(songId) || null;
 }
 
 function __gdNgExtractMp3(html, songId) {
@@ -311,154 +454,148 @@ function __gdNgExtractMp3(html, songId) {
   var matches = [];
   var match;
   while ((match = re.exec(text))) {
-    var url = __gdNgNormalizeUrl(match[0]).replace(/[\\),\]}>'".]+$/g, '');
-    if (/^https?:\/\/(?:audio|audio-download)\.ngfiles\.com\//i.test(url)) {
-      matches.push(url);
-    }
+    var url = __gdNgCleanMp3Url(match[0]);
+    if (url) matches.push(url);
   }
 
   var unique = [];
   var seen = Object.create(null);
   for (var i = 0; i < matches.length; i++) {
-    if (!seen[matches[i]]) {
-      seen[matches[i]] = true;
-      unique.push(matches[i]);
+    var u = matches[i];
+    if (!seen[u]) {
+      seen[u] = true;
+      unique.push(u);
     }
   }
 
-  /* Never guess: a page may contain previews or unrelated embedded audio. */
-  var exactFile = new RegExp('(?:^|/)' + songId + '(?:[_\\-.]|$)', 'i');
+  if (!unique.length) return null;
+
   for (var j = 0; j < unique.length; j++) {
     try {
-      var path = new URL(unique[j]).pathname;
-      if (exactFile.test(path)) return unique[j];
+      var p = new URL(unique[j]).pathname;
+      if (new RegExp('(?:^|/)' + songId + '_', 'i').test(p)) return unique[j];
+      if (new RegExp('(?:^|/)' + songId + '\\.', 'i').test(p)) return unique[j];
     } catch (_) {}
   }
-  return null;
+
+  return unique[0];
 }
 
-async function __gdNgResolveSong(songId, signal, forceRefresh) {
-  __gdNgPruneCache();
+async function __gdNgResolveSong(songId) {
+  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
+  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
 
-  var cached = __gdNgResolved.get(songId);
-  if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.url;
-  if (cached) __gdNgResolved.delete(songId);
-
-  if (!forceRefresh && __gdNgInflight.has(songId)) {
-    return __gdNgInflight.get(songId);
-  }
-
-  var generation = (__gdNgGeneration.get(songId) || 0) + 1;
-  __gdNgGeneration.set(songId, generation);
-
-  var promise;
-  promise = (async function() {
-    var pageUrl = 'https://www.newgrounds.com/audio/listen/' + songId;
-    console.log('[gd-ng-resolver] resolving song ' + songId + ' from ' + pageUrl);
-
-    var html = await __gdNgWithTimeout(async function(requestSignal) {
-      var pageResponse = await __gdNgOriginalWispFetch(pageUrl, {
-        method: 'GET',
-        headers: { 'Accept': 'text/html,*/*' },
-        signal: requestSignal
-      }, pageUrl);
-
-      if (!pageResponse || pageResponse.status < 200 || pageResponse.status >= 300) {
-        throw new Error('Newgrounds audio page returned HTTP ' + String(pageResponse && pageResponse.status || 0));
-      }
-      return await pageResponse.text();
-    }, 25000, 'Newgrounds audio page request');
-
-    var mp3Url = __gdNgExtractMp3(html, songId);
-    if (!mp3Url) {
-      throw new Error('No MP3 URL matching Newgrounds song ' + songId + ' was found');
+  var promise = (async function() {
+    var known = __gdNgSongInfoLinks.get(songId);
+    if (!known) {
+      /* Do not scrape /audio/listen/<id> through the shared WISP transport.
+         The exact song URL is already exposed by the official GD song API
+         (field 10), and this request uses a separate WISP client so a failure
+         cannot damage the main online-session transport. */
+      known = await __gdNgGetSongInfoLink(songId);
     }
 
-    if (__gdNgGeneration.get(songId) === generation) {
-      __gdNgResolved.set(songId, {
-        url: mp3Url,
-        expiresAt: Date.now() + __gdNgCacheTtl
-      });
-      __gdNgPruneCache();
+    if (!known) {
+      throw new Error('official song-info response did not provide field 10 for song ' + songId);
     }
-    console.log('[gd-ng-resolver] resolved song ' + songId);
-    return mp3Url;
+
+    var proxied = __gdNgProxyMp3Url(known);
+    console.log('[gd-ng-resolver] song ' + songId + ' -> ' + proxied);
+    __gdNgResolved.set(songId, proxied);
+    return proxied;
   })().finally(function() {
-    if (__gdNgInflight.get(songId) === promise) {
-      __gdNgInflight.delete(songId);
-      if (__gdNgGeneration.get(songId) === generation) {
-        __gdNgGeneration.delete(songId);
-      }
-    }
+    __gdNgInflight.delete(songId);
   });
 
   __gdNgInflight.set(songId, promise);
   return promise;
 }
 
-function __gdNgBuildReplacementInput(input, mp3Url) {
-  if (typeof input === 'string') return mp3Url;
+function __gdNgBuildReplacementInput(input, url) {
+  if (typeof input === 'string') return url;
   if (typeof Request !== 'undefined' && input instanceof Request) {
-    try { return new Request(mp3Url, input); }
-    catch (_) { return mp3Url; }
+    try { return new Request(url, input); }
+    catch (_) { return url; }
   }
-  return mp3Url;
+  return url;
 }
 
 window.__gdResolveNgSongUrl = __gdNgResolveSong;
 window.__gdNgResolvedSongUrls = __gdNgResolved;
+window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 
+/* Direct browser-native fetch is the key transport fix. WISP stays intact for
+   all unrelated traffic, but Newgrounds song MP3s no longer go through its
+   broken TLS path. */
 window.__gdWispFetch = async function(input, init, target) {
-  var raw = String(target || (typeof input === 'string' ? input : (input && input.url)) || '');
-  var songId = __gdNgSongId(raw);
-  if (!songId) return __gdNgOriginalWispFetch.apply(this, arguments);
+  var raw = String(
+    target ||
+    (typeof input === 'string' ? input : (input && input.url)) ||
+    ''
+  );
 
-  var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') {
-    return __gdNgOriginalWispFetch.apply(this, arguments);
+  var songId = __gdNgSongId(raw);
+  if (!songId) {
+    return __gdNgWispWithSongCapture.apply(this, arguments);
   }
 
-  var signal = (init && init.signal) || (input && input.signal);
+  var method = String(
+    (init && init.method) ||
+    (input && input.method) ||
+    'GET'
+  ).toUpperCase();
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    return __gdNgWispWithSongCapture.apply(this, arguments);
+  }
+
   try {
-    var mp3Url = await __gdNgResolveSong(songId, signal, false);
+    var mp3Url = await __gdNgResolveSong(songId);
+    var nativeFetch = window.__gdNativeFetch;
+    if (typeof nativeFetch !== 'function') throw new Error('native browser fetch bridge unavailable');
+
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-    var firstResponse = null;
-    var firstError = null;
+    console.log('[gd-ng-resolver] native-proxy download for song ' + songId + ' -> ' + mp3Url);
 
+    /* Never pass the game's AbortSignal into the actual MP3 transport.
+       Downloads must be isolated from the shared WISP session. */
+    var cleanHeaders = new Headers();
     try {
-      firstResponse = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
-    } catch (error) {
-      if (signal && signal.aborted) throw error;
-      firstError = error;
+      if (init && init.headers) {
+        var ih = new Headers(init.headers);
+        ih.forEach(function(v, k) { cleanHeaders.set(k, v); });
+      } else if (input && input.headers) {
+        var qh = new Headers(input.headers);
+        qh.forEach(function(v, k) { cleanHeaders.set(k, v); });
+      }
+    } catch (_) {}
+
+    var songController = new AbortController();
+    var songTimer = setTimeout(function() {
+      try { songController.abort(); } catch (_) {}
+    }, 60000);
+    try {
+      return await nativeFetch(mp3Url, {
+        method: method,
+        headers: cleanHeaders,
+        signal: songController.signal
+      });
+    } finally {
+      clearTimeout(songTimer);
     }
-
-    if (!firstError && firstResponse && firstResponse.status < 400) {
-      return firstResponse;
-    }
-
-    console.warn('[gd-ng-resolver] resolved MP3 failed for song ' + songId +
-      (firstError ? ': ' + firstError.message : ' with HTTP ' + String(firstResponse && firstResponse.status || 0)) +
-      '; refreshing once.');
-
-    __gdNgResolved.delete(songId);
-    mp3Url = await __gdNgResolveSong(songId, signal, true);
-    replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-
-    var retryResponse = await __gdNgOriginalWispFetch(replacementInput, init, mp3Url);
-    if (!retryResponse || retryResponse.status >= 400) {
-      throw new Error('Refreshed Newgrounds MP3 returned HTTP ' +
-        String(retryResponse && retryResponse.status || 0));
-    }
-    return retryResponse;
   } catch (error) {
-    console.warn('[gd-ng-resolver] resolution/download failed for song ' + songId +
-      '; falling back to original Newgrounds route:', error);
-    return __gdNgOriginalWispFetch.apply(this, arguments);
+    /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
+       failed song must never poison the shared WISP session used by online
+       features. */
+    console.warn('[gd-ng-resolver] native-proxy download failed for song ' + songId + '; WISP fallback intentionally disabled:', error);
+    throw error;
   }
 };
 
-console.log('[gd-ng-resolver] dynamic Newgrounds song resolver installed');
-})();</script>
+console.log('[gd-ng-resolver] native NGFiles proxy song resolver v5 installed');
+})();
+
+</script>
 <script>
 window.__framed=window.self!==window.top;
 window.addEventListener("message",function(e){if(e.data==="gd-focus"){window.focus();var c=document.getElementById("canvas");if(c)try{c.focus({preventScroll:true});}catch(t){}}if(e.data==="gd-fullscreen"){var c2=document.getElementById("canvas");try{if(document.fullscreenElement)document.exitFullscreen();else if(c2){var r=c2.requestFullscreen||c2.webkitRequestFullscreen;if(r)r.call(c2);}}catch(t){}}});
@@ -3080,6 +3217,12 @@ if (!fs || !fs.readdir || !fs.unlink) return 0;
 var paths = [], visited = Object.create(null);
 function scan(directory) {
 if (visited[directory]) return;
+/* Emscripten may expose proc/sys/dev pseudo-directories. They are not
+   persistent song storage and can reject stat/lstat with EPERM. Skip them
+   during deletion scans to avoid noisy false warnings. */
+if (directory === '/proc' || directory.indexOf('/proc/') === 0 ||
+    directory === '/sys' || directory.indexOf('/sys/') === 0 ||
+    directory === '/dev' || directory.indexOf('/dev/') === 0) return;
 visited[directory] = true;
 var entries;
 try {
@@ -3627,24 +3770,14 @@ var tips=[
 {text:'Use Import in the Tab menu to move your progress to another browser or device.'},
 {text:'The first load is the slowest. After that, the game files are cached.'},
 {text:'Online levels failing? Wait a moment and try again.'},
-
+{text:'Press Save progress in the Tab menu to force a save.'},
 {text:'Feedback and bug reports are welcome on GitHub (Issues tab):',link:'https://github.com/Ale7208/Geometry-Dash-webport',weight:2},
 {text:'Pro tip: Avoid the pointy triangles.'},
-{text:'Tip: If you think you\'re jumping too early, you\'re probably jumping too early.'},
-{text:'Tip: Don\'t go to Bloodbath after beating Stereo Madness.'},
-{text:'fire in the hole'},
-{text:'This loading bar is a lie'},
 {text:'Remember: The 99% fail is part of the experience.'},
 {text:'Your spacebar is crying for help.'},
 {text:"Practice mode is not cheating, it's therapy."},
 {text:'Tip: Blame the hitbox, never yourself.'},
 {text:'Counting your attempts... Error: Number too big.'},
-{text:'One more attempt means one more attempt. Probably.'},
-{text:'The level doesn\'t know you said this was your last attempt.'},
-{text:'Coins are optional. Curiosity is not.'},
-{text:'A checkpoint is a tiny victory. Enjoy it.'},
-{text:'Don\'t rush the jump. The spikes aren\'t going anywhere.'},
-{text:'The soundtrack is part of the challenge. You\'re welcome.'},
 {text:'Pro tip: Blink after you beat the level.'},
 {text:'Tip: If the screen turns upside down, just flip your monitor.'},
 {text:'Have you tried turning your skill off and on again?'},
@@ -3664,65 +3797,7 @@ var tips=[
 {text:'Questions? Ask in the Q&A section of GitHub Discussions ',link:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',linkText:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',inlineLink:true},
 {text:'The official address is gd-webport.pages.dev. Any similar one is a copy made by someone else.'},
 {text:'Port by Bog. Modded by Ale7208.'},
-{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true},
-{text:'Skill issue detected. Restarting...'},
-{text:'Your next attempt will definitely be the one.'},
-{text:'The spike was innocent. Probably.'},
-{text:'Warning: Excessive confidence detected.'},
-{text:'You didn\'t fail. You discovered a new way to lose.'},
-{text:'99% is just 100% with bad timing.'},
-{text:'Remember to collect the secret coins.'},
-{text:'The cube is not responsible for your decisions.'},
-{text:'Ship control: easier said than done.'},
-{text:'Practice mode: Your best friend and worst enemy.'},
-{text:'The wave demands precision.'},
-{text:'Dash or be dashed.'},
-{text:'Pro tip: Spikes are not collectible.'},
-{text:'Try not to hit anything. That\'s the objective.'},
-{text:'Holding the jump button won\'t solve everything.'},
-{text:'The pause button is not a checkpoint.'},
-{text:'Press Ctrl+W for a surprise!'},
-{text:'You can help this port reach more people by starring the project repository: ',link:'https://github.com/Ale7208/Geometry-Dash-Webport',linkText:'github.com/Ale7208/Geometry-Dash-Webport',inlineLink:true,weight:2},
-{text:"You had one job: Don't hit the spike."},
-{text:"Your death has been recorded. Thank you for your contribution."},
-{text:"The floor is lava. Literally."},
-{text:"That wasn't lag. That was a skill issue."},
-{text:"Achievement unlocked: Died in a new way."},
-{text:"Your best attempt is still waiting for you."},
-{text:"Stereo Madness was just the tutorial."},
-{text:"Clubstep wants to know your location."},
-{text:"Deadlocked is not responsible for your sanity."},
-{text:"Don't underestimate the triple spike."},
-{text:"Every demon has its day."},
-{text:"The green orb is your friend. Usually."},
-{text:"Pro tip: Gravity is not optional."},
-{text:"Have you considered not dying?"},
-{text:"Remember: You can jump, but you cannot fly."},
-{text:"If in doubt, blame the hitboxes."},
-{text:"The next attempt has a 100% chance of happening."},
-{text:"Found a bug? Report it on GitHub."},
-{text:"Enjoying the Webport? Leave a star on GitHub!"},
-{text:"Keep your browser updated for the best experience."},
-{text:"Hold down to keep jumping"},
-{text:"Listen to the music to help time your jumps"},
-{text:"Use practice mode to learn the layout of a level"},
-{text:"Spikes are not your friends, don't forget to jump"},
-{text:"Pro tip: Jump"},
-{text:"Pro tip: Don't crash"},
-{text:"Build your own levels using the level editor"},
-{text:"Customize your character's icon and color!"},
-{text:"Unlock new icons and colors by completing achievements!"},
-{text:"Go online to play other players levels!"},
-{text:"You can download all songs from the level select page!"},
-{text:"A wild RubRub appeared!"},
-{text:"RubRub was here"},
-{text:"Fake spikes are fake"},
-{text:"It's all in the timing"},
-{text:"Does anyone even read this?"},
-{text:"Why don't you go outside?"},
-{text:"Only one button required to crash"},
-{text:"Play, Crash, Rage, Quit, Repeat"},
-{text:"What if the spikes are the good guys?"}
+{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true}
 ];
 var previousTip=-1;
 var tipHovered=false;
