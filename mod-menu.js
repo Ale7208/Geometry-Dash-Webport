@@ -7,7 +7,6 @@
   style.id = 'gd-mod-menu-style';
   style.textContent = [
     '#gd-mod-menu{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:rgba(4,8,20,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#fff;font-family:Inter,system-ui,sans-serif}',
-    '#gd-mod-menu,#gd-mod-menu *{font-family:Arial,Helvetica,sans-serif!important;font-synthesis:none}',
     '#gd-mod-menu.gd-visible{display:flex;animation:gdMenuIn .24s ease-out}',
     '@keyframes gdMenuIn{from{opacity:0}to{opacity:1}}',
     '#gd-mod-menu .gd-panel{width:min(760px,100%);max-height:min(680px,90vh);overflow:auto;padding:clamp(24px,5vw,48px);box-sizing:border-box;border:1px solid rgba(145,190,255,.28);border-radius:22px;background:linear-gradient(145deg,rgba(22,34,65,.98),rgba(9,14,31,.98));box-shadow:0 24px 90px rgba(0,0,0,.55),inset 0 1px rgba(255,255,255,.08);text-align:center}',
