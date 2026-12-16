@@ -187,8 +187,7 @@
       return Promise.resolve(result).then(function (response) {
         if (response && response.status >= 400) {
           stats.fetchFailed++;
-          stats.fallbacks++;
-          log('error', 'WISP Fetch respondió HTTP ' + response.status + ' (se intentará el proxy de respaldo)');
+          log('error', 'WISP Fetch respondió HTTP ' + response.status);
         } else {
           stats.fetchSucceeded++;
           log('ok', 'WISP Fetch completado' + (response ? ' · HTTP ' + response.status : ''));
