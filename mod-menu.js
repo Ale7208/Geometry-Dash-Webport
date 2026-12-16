@@ -28,6 +28,35 @@
   ].join('');
   document.head.appendChild(style);
 
+  /* Touch devices need a way to open the game's Tab menu without a physical keyboard. */
+  var tabStyle = document.createElement('style');
+  tabStyle.id = 'gd-tab-button-style';
+  tabStyle.textContent = [
+    '#gdTabBtn{position:fixed;right:calc(10px + var(--gd-r,0px));top:calc(58px + var(--gd-t,0px));z-index:30;width:42px;height:42px;border-radius:50%;border:1px solid #555;background:rgba(10,10,10,.65);color:#eee;font:12px/1 monospace;display:none;padding:0;touch-action:manipulation}',
+    '@media(pointer:coarse){#gdTabBtn{display:block}}'
+  ].join('');
+  document.head.appendChild(tabStyle);
+
+  var tabButton = document.createElement('button');
+  tabButton.id = 'gdTabBtn';
+  tabButton.type = 'button';
+  tabButton.textContent = 'Tab';
+  tabButton.setAttribute('aria-label', 'Press Tab');
+  tabButton.title = 'Open the Tab menu';
+  document.body.appendChild(tabButton);
+
+  function sendTab() {
+    var options = { key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true };
+    window.dispatchEvent(new KeyboardEvent('keydown', options));
+    window.dispatchEvent(new KeyboardEvent('keyup', options));
+  }
+  tabButton.addEventListener('click', function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+    sendTab();
+    tabButton.blur();
+  });
+
   var root = document.createElement('div');
   root.id = 'gd-mod-menu';
   root.setAttribute('role', 'dialog');
