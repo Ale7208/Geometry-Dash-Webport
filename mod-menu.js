@@ -62,6 +62,7 @@
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
   root.setAttribute('aria-label', 'Geometry Dash mod menu');
+  root.setAttribute('data-noscramble', '');
   root.innerHTML = [
     '<section class="gd-panel">',
     '<div class="gd-eyebrow">Geometry Dash Webport · Mod Edition</div>',
