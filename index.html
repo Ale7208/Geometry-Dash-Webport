@@ -167,7 +167,7 @@ function def(o,n,g,set){try{Object.defineProperty(o,n,{configurable:true,enumera
 function hval(s,n){n=String(n).toLowerCase();for(var i=0;i<s.rh.length;i++)if(String(s.rh[i][0]).toLowerCase()===n)return String(s.rh[i][1]);return null;}
 function hall(s){var z='';for(var i=0;i<s.rh.length;i++)z+=s.rh[i][0]+': '+s.rh[i][1]+'\r\n';return z;}
 function install(x,s){def(x,'readyState',function(){return s.rs});def(x,'status',function(){return s.st});def(x,'statusText',function(){return s.stt});def(x,'responseURL',function(){return s.url});def(x,'responseType',function(){return s.rt},function(v){if(!s.sent)s.rt=String(v||'')});def(x,'responseText',function(){if(s.rt&&s.rt!=='text')throw new DOMException('responseText is unavailable for the responseType','InvalidStateError');return s.txt||''});def(x,'response',function(){return s.res});def(x,'responseXML',function(){return null});}
-async function finish(x,s,b){try{var rr=await doFetch(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal},s.url);if(s.ab)return;s.st=Number(rr.status)||0;s.stt=String(rr.statusText||'');s.rh=rawPairs(rr);s.rs=2;ev(x,'readystatechange');var bytes=await rr.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');}catch(e){if(s.ab)return;var targetLower=String(s.url||'').toLowerCase();var gdServer=/^https?:\/\/(?:[^/]+\.)?(?:boomlings\.com|robtopgames\.org)(?:\/|$)/i.test(s.url||'');if(gdServer){s.st=500;s.stt='';s.rh=[['content-type','text/plain']];s.rs=2;ev(x,'readystatechange');s.txt='-1';s.res=(s.rt==='arraybuffer')?new TextEncoder().encode('-1').buffer:(s.rt==='blob'?new Blob(['-1'],{type:'text/plain'}):(s.rt==='json'?-1:'-1'));s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] terminal -1 reply after exhausted transport:',s.url,e);return;}try{nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);}catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] XHR failed:',s.url,e);}} }
+async function finish(x,s,b){try{var rr=await doFetch(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal},s.url);if(s.ab)return;s.st=Number(rr.status)||0;s.stt=String(rr.statusText||'');s.rh=rawPairs(rr);s.rs=2;ev(x,'readystatechange');var bytes=await rr.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');}catch(e){if(s.ab)return;try{if(typeof window.__gdWispXhrProxyFallback==='function'){var fallbackResponse=await window.__gdWispXhrProxyFallback(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual'},s.url);if(s.ab)return;s.st=Number(fallbackResponse.status)||0;s.stt=String(fallbackResponse.statusText||'');s.rh=rawPairs(fallbackResponse);s.rs=2;ev(x,'readystatechange');var fallbackBytes=await fallbackResponse.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=fallbackBytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([fallbackBytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var fallbackText=new TextDecoder().decode(fallbackBytes);s.txt='';try{s.res=fallbackText?JSON.parse(fallbackText):null;}catch(err){s.res=null;}}else{s.txt=new TextDecoder().decode(fallbackBytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');return;}var targetLower=String(s.url||'').toLowerCase();var gdServer=/^https?:\/\/(?:[^/]+\.)?(?:boomlings\.com|robtopgames\.org)(?:\/|$)/i.test(s.url||'');if(gdServer){s.st=500;s.stt='';s.rh=[['content-type','text/plain']];s.rs=2;ev(x,'readystatechange');s.txt='-1';s.res=(s.rt==='arraybuffer')?new TextEncoder().encode('-1').buffer:(s.rt==='blob'?new Blob(['-1'],{type:'text/plain'}):(s.rt==='json'?-1:'-1'));s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] terminal -1 reply after exhausted transport:',s.url,e);return;}nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);}catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] XHR failed:',s.url,e);}} }
 function wopen(m,url,async,user,password){if(async===false||typeof url!=='string'||!eligible(url)){this.__gdWispXhrState=null;return nativeOpen.apply(this,arguments);}var s={m:String(m||'GET').toUpperCase(),url:String(url),args:Array.prototype.slice.call(arguments),rs:1,st:0,stt:'',rt:'',txt:'',res:null,h:[],rh:[],sent:false,ab:false,ctrl:new AbortController()};this.__gdWispXhrState=s;install(this,s);ev(this,'readystatechange');}
 function wsend(b){var s=this.__gdWispXhrState;if(!s)return nativeSend.apply(this,arguments);s.sent=true;if(b instanceof URLSearchParams){b=b.toString();if(!s.h.some(function(p){return p[0].toLowerCase()==='content-type';}))s.h.push(['Content-Type','application/x-www-form-urlencoded;charset=UTF-8']);}ev(this,'loadstart');finish(this,s,b);}
 window.__gdWispEligible=eligible;
@@ -232,6 +232,20 @@ if(res.status===429||res.status===1027){coolDown(base);return advance(res);}
 return cloudflareHtml(res).then(function(isCloudflare){if(isCloudflare){coolDown(base);return advance(res);}if(retryable(res.status))return advance(res);return res;});
 },function(err){var next=nextProxy(target,idx);if(next>=0)return attempt(input,init,target,next);throw err;});
 }
+window.__gdWispXhrProxyFallback=function(input,init,target){
+  target=String(target||input||'');
+  var method=String((init&&init.method)||'GET').toUpperCase();
+  if(accountRequest(target,method)) return accountFetch(input,init,target);
+  if(scoreUpdate(target,method)) return fetchMissingScoreSession(init&&init.body).then(function(missing){
+    if(missing) return new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}});
+    var firstScore=nextProxy(target,-1);
+    if(firstScore<0) return Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked"));
+    return attempt(input,init,target,firstScore);
+  });
+  var first=nextProxy(target,-1);
+  if(first<0) return Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked"));
+  return attempt(input,init,target,first);
+};
 window.fetch=function(input,init){var u=(typeof input==="string")?input:(input&&input.url);var target=window.__gdProxyTarget(u);if(target===null)return nativeFetch(input,init);var method=(init&&init.method)||(input&&input.method)||"GET";function send(){var first=nextProxy(target,-1);return first<0?Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked")):attempt(input,init,target,first);}if(window.__gdWispEligible&&window.__gdWispEligible(target))return window.__gdWispFetch(input,init,target).catch(function(err){if(wispDebug())wispDiag('[gd-wisp] fetch failed, using Ale proxy fallback:',err);return send();});if(accountRequest(target,method))return accountFetch(input,init,target);if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):send();});return send();};
 var nativeOpen=window.__gdWispNativeXhrOpen||XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open=function(method,url){this.__gdProxyWorkerBase=null;this.__gdProxyState=null;this.__gdProxyScoreTarget=null;this.__gdAccountState=null;if(typeof url==="string"){var target=window.__gdProxyTarget(url);if(target!==null){if(window.__gdWispEligible&&window.__gdWispEligible(target)){return window.__gdWispOpen.apply(this,arguments);}if(accountRequest(target,method)){var first=nextAccountProxy;nextAccountProxy=(nextAccountProxy+1)%window.__gdAccountProxyBases.length;var args=Array.prototype.slice.call(arguments);this.__gdAccountState={target:target,method:method,openArgs:args,first:first,attempt:0,headers:[],body:null,inFlight:false,suppressLoadEnd:false};args[1]=window.__gdProxyBuild(window.__gdAccountProxyBases[first],target);return nativeOpen.apply(this,args);}if(scoreUpdate(target,method))this.__gdProxyScoreTarget=target;var base=window.__gdProxyBase||window.__gdProxyBases[0],idx=window.__gdProxyBases.indexOf(base);if(idx<0)idx=0;if(skipped(base,target)){var next=nextProxy(target,-1);if(next<0&&url.indexOf("/__proxy?url=")<0)return nativeOpen.apply(this,arguments);if(next>=0){idx=next;base=window.__gdProxyBases[idx];}}var openArgs=Array.prototype.slice.call(arguments);this.__gdProxyState={target:target,method:method,openArgs:openArgs,index:idx,headers:[],body:null,inFlight:false,suppressLoadEnd:false};arguments[1]=window.__gdProxyBuild(base,target);}}return nativeOpen.apply(this,arguments);};
@@ -276,9 +290,51 @@ if (!window.__gdWispFetch || typeof window.__gdWispFetch !== 'function') {
 var __gdNgOriginalBeforeSongCapture = window.__gdWispFetch;
 var __gdNgWispWithSongCapture = null;
 var __gdNgSongInfoLinks = new Map();
+var __gdNgSongInfoAt = new Map();
 var __gdNgSongNames = new Map();
 var __gdNgResolved = new Map();
+var __gdNgResolvedAt = new Map();
 var __gdNgInflight = new Map();
+var __gdNgGeneration = new Map();
+var __gdNgCacheTtl = 10 * 60 * 1000;
+var __gdNgCacheMax = 128;
+
+function __gdNgPruneCache() {
+  var now = Date.now();
+  __gdNgSongInfoAt.forEach(function(at, key) {
+    if (!at || now - at >= __gdNgCacheTtl) {
+      __gdNgSongInfoAt.delete(key);
+      __gdNgSongInfoLinks.delete(key);
+    }
+  });
+  __gdNgResolvedAt.forEach(function(at, key) {
+    if (!at || now - at >= __gdNgCacheTtl) {
+      __gdNgResolvedAt.delete(key);
+      __gdNgResolved.delete(key);
+    }
+  });
+  while (__gdNgResolved.size > __gdNgCacheMax) {
+    var oldestKey = __gdNgResolved.keys().next().value;
+    __gdNgResolved.delete(oldestKey);
+    __gdNgResolvedAt.delete(oldestKey);
+  }
+  while (__gdNgSongInfoLinks.size > __gdNgCacheMax) {
+    var oldestInfoKey = __gdNgSongInfoLinks.keys().next().value;
+    __gdNgSongInfoLinks.delete(oldestInfoKey);
+    __gdNgSongInfoAt.delete(oldestInfoKey);
+  }
+}
+
+function __gdNgInvalidateResolved(songId) {
+  __gdNgResolved.delete(songId);
+  __gdNgResolvedAt.delete(songId);
+}
+
+function __gdNgInvalidateSongUrl(songId) {
+  __gdNgInvalidateResolved(songId);
+  __gdNgSongInfoLinks.delete(songId);
+  __gdNgSongInfoAt.delete(songId);
+}
 
 function __gdNgTimeout(p, ms, label) {
   var timer;
@@ -378,6 +434,7 @@ function __gdNgStoreSongInfo(text) {
   }
 
   __gdNgSongInfoLinks.set(songId, link);
+  __gdNgSongInfoAt.set(songId, Date.now());
   console.log('[gd-ng-resolver] captured song-info MP3 for ' + songId + ' -> ' + link);
 }
 
@@ -429,8 +486,14 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
 })();
 
 async function __gdNgGetSongInfoLink(songId) {
+  __gdNgPruneCache();
   var cached = __gdNgSongInfoLinks.get(songId);
-  if (cached) return cached;
+  var cachedAt = __gdNgSongInfoAt.get(songId) || 0;
+  if (cached && cachedAt && Date.now() - cachedAt < __gdNgCacheTtl) return cached;
+  if (cached) {
+    __gdNgSongInfoLinks.delete(songId);
+    __gdNgSongInfoAt.delete(songId);
+  }
 
   var body = 'secret=Wmfd2893gb&songID=' + encodeURIComponent(String(songId)) + '&gameVersion=22&binaryVersion=51&dvs=3';
   var response = await __gdNgOriginalBeforeSongCapture(
@@ -517,9 +580,26 @@ function __gdNgExtractMp3(html, songId) {
   return unique[0];
 }
 
-async function __gdNgResolveSong(songId) {
-  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
-  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
+async function __gdNgResolveSong(songId, forceRefresh) {
+  __gdNgPruneCache();
+
+  if (forceRefresh) {
+    __gdNgInvalidateResolved(songId);
+    __gdNgSongInfoLinks.delete(songId);
+    __gdNgSongInfoAt.delete(songId);
+  }
+
+  var cached = __gdNgResolved.get(songId);
+  var cachedAt = __gdNgResolvedAt.get(songId) || 0;
+  if (!forceRefresh && cached && cachedAt && Date.now() - cachedAt < __gdNgCacheTtl) {
+    return cached;
+  }
+  if (cached) __gdNgInvalidateResolved(songId);
+
+  if (!forceRefresh && __gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
+
+  var generation = (__gdNgGeneration.get(songId) || 0) + 1;
+  __gdNgGeneration.set(songId, generation);
 
   var promise = (async function() {
     var known = __gdNgSongInfoLinks.get(songId);
@@ -553,10 +633,17 @@ async function __gdNgResolveSong(songId) {
 
     var proxied = __gdNgProxyMp3Url(known);
     console.log('[gd-ng-resolver] song ' + songId + ' -> ' + proxied);
-    __gdNgResolved.set(songId, proxied);
+    if (__gdNgGeneration.get(songId) === generation) {
+      __gdNgResolved.set(songId, proxied);
+      __gdNgResolvedAt.set(songId, Date.now());
+      __gdNgPruneCache();
+    }
     return proxied;
   })().finally(function() {
-    __gdNgInflight.delete(songId);
+    if (__gdNgInflight.get(songId) === promise) {
+      __gdNgInflight.delete(songId);
+      if (__gdNgGeneration.get(songId) === generation) __gdNgGeneration.delete(songId);
+    }
   });
 
   __gdNgInflight.set(songId, promise);
@@ -628,11 +715,48 @@ window.__gdWispFetch = async function(input, init, target) {
       try { songController.abort(); } catch (_) {}
     }, 60000);
     try {
-      return await nativeFetch(mp3Url, {
+      var firstResponse = null;
+      var firstError = null;
+
+      try {
+        firstResponse = await nativeFetch(mp3Url, {
+          method: method,
+          headers: cleanHeaders,
+          signal: songController.signal
+        });
+      } catch (error) {
+        if (init && init.signal && init.signal.aborted) throw error;
+        firstError = error;
+      }
+
+      if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
+        return firstResponse;
+      }
+
+      var firstStatus = firstResponse ? Number(firstResponse.status) || 0 : 0;
+      console.warn(
+        '[gd-ng-resolver] resolved MP3 failed for song ' + songId +
+        (firstError ? ': ' + firstError.message : ' with HTTP ' + firstStatus) +
+        '; refreshing once.'
+      );
+
+      __gdNgInvalidateSongUrl(songId);
+      mp3Url = await __gdNgResolveSong(songId, true);
+
+      firstResponse = await nativeFetch(mp3Url, {
         method: method,
         headers: cleanHeaders,
         signal: songController.signal
       });
+
+      if (!firstResponse || firstResponse.status >= 400) {
+        throw new Error(
+          'Refreshed Newgrounds MP3 returned HTTP ' +
+          String(firstResponse && firstResponse.status || 0)
+        );
+      }
+
+      return firstResponse;
     } finally {
       clearTimeout(songTimer);
     }
@@ -3848,14 +3972,23 @@ var tips=[
 {text:'Use Import in the Tab menu to move your progress to another browser or device.'},
 {text:'The first load is the slowest. After that, the game files are cached.'},
 {text:'Online levels failing? Wait a moment and try again.'},
-{text:'Press Save progress in the Tab menu to force a save.'},
 {text:'Feedback and bug reports are welcome on GitHub (Issues tab):',link:'https://github.com/Ale7208/Geometry-Dash-webport',weight:2},
 {text:'Pro tip: Avoid the pointy triangles.'},
+{text:"Tip: If you think you're jumping too early, you're probably jumping too early."},
+{text:"Tip: Don't go to Bloodbath after beating Stereo Madness."},
+{text:'fire in the hole'},
+{text:'This loading bar is a lie'},
 {text:'Remember: The 99% fail is part of the experience.'},
 {text:'Your spacebar is crying for help.'},
 {text:"Practice mode is not cheating, it's therapy."},
 {text:'Tip: Blame the hitbox, never yourself.'},
 {text:'Counting your attempts... Error: Number too big.'},
+{text:'One more attempt means one more attempt. Probably.'},
+{text:"The level doesn't know you said this was your last attempt."},
+{text:'Coins are optional. Curiosity is not.'},
+{text:'A checkpoint is a tiny victory. Enjoy it.'},
+{text:"Don't rush the jump. The spikes aren't going anywhere."},
+{text:"The soundtrack is part of the challenge. You're welcome."},
 {text:'Pro tip: Blink after you beat the level.'},
 {text:'Tip: If the screen turns upside down, just flip your monitor.'},
 {text:'Have you tried turning your skill off and on again?'},
@@ -3875,7 +4008,66 @@ var tips=[
 {text:'Questions? Ask in the Q&A section of GitHub Discussions ',link:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',linkText:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',inlineLink:true},
 {text:'The official address is gd-webport.pages.dev. Any similar one is a copy made by someone else.'},
 {text:'Port by Bog. Modded by Ale7208.'},
-{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true}
+{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true},
+{text:'Skill issue detected. Restarting...'},
+{text:'Your next attempt will definitely be the one.'},
+{text:'The spike was innocent. Probably.'},
+{text:'Warning: Excessive confidence detected.'},
+{text:"You didn't fail. You discovered a new way to lose."},
+{text:'99% is just 100% with bad timing.'},
+{text:'Remember to collect the secret coins.'},
+{text:'The cube is not responsible for your decisions.'},
+{text:'Ship control: easier said than done.'},
+{text:'Practice mode: Your best friend and worst enemy.'},
+{text:'The wave demands precision.'},
+{text:'Dash or be dashed.'},
+{text:'Pro tip: Spikes are not collectible.'},
+{text:"Try not to hit anything. That's the objective."},
+{text:"Holding the jump button won't solve everything."},
+{text:'The pause button is not a checkpoint.'},
+{text:'Press Ctrl+W for a surprise!'},
+{text:'You can help this port reach more people by starring the project repository: ',link:'https://github.com/Ale7208/Geometry-Dash-Webport',linkText:'github.com/Ale7208/Geometry-Dash-Webport',inlineLink:true,weight:2},
+{text:"You had one job: Don't hit the spike."},
+{text:"Your death has been recorded. Thank you for your contribution."},
+{text:'The floor is lava. Literally.'},
+{text:"That wasn't lag. That was a skill issue."},
+{text:'Achievement unlocked: Died in a new way.'},
+{text:'Your best attempt is still waiting for you.'},
+{text:'Stereo Madness was just the tutorial.'},
+{text:'Clubstep wants to know your location.'},
+{text:'Deadlocked is not responsible for your sanity.'},
+{text:"Don't underestimate the triple spike."},
+{text:'Every demon has its day.'},
+{text:'The green orb is your friend. Usually.'},
+{text:'Pro tip: Gravity is not optional.'},
+{text:'Have you considered not dying?'},
+{text:'Remember: You can jump, but you cannot fly.'},
+{text:'If in doubt, blame the hitboxes.'},
+{text:'The next attempt has a 100% chance of happening.'},
+{text:'Found a bug? Report it on GitHub.'},
+{text:'Enjoying the Webport? Leave a star on GitHub!'},
+{text:'Keep your browser updated for the best experience.'},
+{text:'Hold down to keep jumping'},
+{text:'Listen to the music to help time your jumps'},
+{text:'Use practice mode to learn the layout of a level'},
+{text:"Spikes are not your friends, don't forget to jump"},
+{text:'Pro tip: Jump'},
+{text:"Pro tip: Don't crash"},
+{text:'Build your own levels using the level editor'},
+{text:"Customize your character's icon and color!"},
+{text:'Unlock new icons and colors by completing achievements!'},
+{text:'Go online to play other players levels!'},
+{text:'You can download all songs from the level select page!'},
+{text:'A wild RubRub appeared!'},
+{text:'RubRub was here'},
+{text:'Fake spikes are fake'},
+{text:"It's all in the timing"},
+{text:'Does anyone even read this?'},
+{text:"Why don't you go outside?"},
+{text:'Only one button required to crash'},
+{text:'Play, Crash, Rage, Quit, Repeat'},
+{text:'What if the spikes are the good guys?'},
+{text:'Press Save progress in the Tab menu to force a save.'}
 ];
 var previousTip=-1;
 var tipHovered=false;
