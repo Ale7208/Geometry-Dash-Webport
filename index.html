@@ -4436,6 +4436,10 @@ document.addEventListener('pointerdown',firstPointerDown,true);
   });
   document.addEventListener('pointerdown', function () { if (isFullscreen()) sync(); }, true);
 })();</script>
+<style id="gd-mobile-tab">
+#gdTabBtn{position:fixed;left:calc(10px + var(--gd-l));top:calc(10px + var(--gd-t));z-index:30;width:42px;height:42px;border-radius:50%;border:1px solid #555;background:rgba(10,10,10,.55);color:#eee;font:14px/1 monospace;display:none;padding:0;touch-action:manipulation;}
+@media (pointer:coarse){#gdTabBtn.on{display:block;}}
+</style>
 <style id="gd-mobile-pause">
 #gdPauseBtn{position:fixed;right:calc(10px + var(--gd-r));top:calc(10px + var(--gd-t));z-index:30;width:42px;height:42px;border-radius:50%;border:1px solid #555;background:rgba(10,10,10,.55);color:#eee;font:13px/1 monospace;display:none;padding:0;touch-action:manipulation;}
 @media (pointer:coarse){#gdPauseBtn.on{display:block;}}
@@ -4502,4 +4506,31 @@ document.addEventListener('pointerdown',firstPointerDown,true);
       navigator.storage.persist().catch(function () {});
     } catch (e) {}
   });
-})();</script></body></html>
+})();</script><script>(function () {
+  'use strict';
+  var isMobile = navigator.userAgentData
+    ? navigator.userAgentData.mobile
+    : /Android|iPhone|iPad|iPod|Mobile|IEMobile|Windows Phone/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isMobile || !window.matchMedia('(pointer: coarse)').matches) return;
+  var b = document.createElement('button');
+  b.id = 'gdTabBtn';
+  b.type = 'button';
+  b.textContent = 'Tab';
+  b.setAttribute('aria-label', 'Press Tab');
+  b.title = 'Tab';
+  document.body.appendChild(b);
+  b.classList.add('on');
+  b.addEventListener('click', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true
+    }));
+    window.dispatchEvent(new KeyboardEvent('keyup', {
+      key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true
+    }));
+    b.blur();
+  });
+})();</script>
+</body></html>
