@@ -387,10 +387,10 @@ function __gdNgCleanMp3Url(raw) {
   }
 }
 
-/* Keep the canonical MP3 URL intact. Libcurl/WISP receives the original
-   URL and routes the request through its configured transport endpoints.
-   Rewriting the hostname here can point at a mirror path that does not exist. */
-function __gdNgProxyMp3Url(mp3Url) {
+/* Keep the canonical MP3 URL intact. LibcurlTransport sends this destination
+   URL through its WISP tunnel; the game must not construct an HTTP proxy URL
+   or replace the CDN hostname with an unverified mirror. */
+function __gdNgCanonicalMp3Url(mp3Url) {
   return mp3Url;
 }
 
@@ -626,14 +626,14 @@ async function __gdNgResolveSong(songId, forceRefresh) {
       throw new Error('official song-info response did not provide field 10 or a usable song name for song ' + songId);
     }
 
-    var proxied = __gdNgProxyMp3Url(known);
-    console.log('[gd-ng-resolver] song ' + songId + ' -> ' + proxied);
+    var canonicalUrl = __gdNgCanonicalMp3Url(known);
+    console.log('[gd-ng-resolver] canonical MP3 URL for song ' + songId + ' -> ' + canonicalUrl);
     if (__gdNgGeneration.get(songId) === generation) {
-      __gdNgResolved.set(songId, proxied);
+      __gdNgResolved.set(songId, canonicalUrl);
       __gdNgResolvedAt.set(songId, Date.now());
       __gdNgPruneCache();
     }
-    return proxied;
+    return canonicalUrl;
   })().finally(function() {
     if (__gdNgInflight.get(songId) === promise) {
       __gdNgInflight.delete(songId);
@@ -645,23 +645,14 @@ async function __gdNgResolveSong(songId, forceRefresh) {
   return promise;
 }
 
-function __gdNgBuildReplacementInput(input, url) {
-  if (typeof input === 'string') return url;
-  if (typeof Request !== 'undefined' && input instanceof Request) {
-    try { return new Request(url, input); }
-    catch (_) { return url; }
-  }
-  return url;
-}
-
 window.__gdResolveNgSongUrl = __gdNgResolveSong;
 window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 window.__gdNgSongNames = __gdNgSongNames;
 
-/* Send Newgrounds MP3 requests through the existing Libcurl/WISP transport.
-   The canonical CDN URL stays untouched; WISP endpoint selection and response
-   adaptation are handled below the game-facing resolver. */
+/* The game resolves the canonical MP3 destination, then hands that exact URL
+   to LibcurlTransport. LibcurlTransport tunnels the HTTP request over WISP and
+   returns a Fetch-compatible Response to the game's audio downloader. */
 window.__gdWispFetch = async function(input, init, target) {
   var raw = String(
     target ||
@@ -758,12 +749,12 @@ window.__gdWispFetch = async function(input, init, target) {
     /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
        failed song must never poison the shared WISP session used by online
        features. */
-    if (wispDebug()) wispDiag('[gd-ng-resolver] native-proxy download failed for song ' + songId + '; WISP fallback intentionally disabled:', error);
+    if (wispDebug()) wispDiag('[gd-ng-resolver] Libcurl/WISP download failed for song ' + songId + '; no browser-proxy fallback will be attempted:', error);
     throw error;
   }
 };
 
-console.log('[gd-ng-resolver] native NGFiles proxy song resolver v6 installed');
+console.log('[gd-ng-resolver] Libcurl/WISP Newgrounds song resolver v7 installed');
 })();
 
 </script>
