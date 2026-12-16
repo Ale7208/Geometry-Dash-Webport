@@ -109,8 +109,8 @@
     addRow(panel, 'Transporte', window.__gdOnlineTransport || 'No detectado');
     addRow(panel, 'Libcurl', statusText());
     addRow(panel, 'WISP', window.__gdWispURL || window.__gdWispWispURL || 'URL no disponible');
-    addRow(panel, 'Solicitudes Fetch', stats.fetchSucceeded + ' OK / ' + stats.fetchFailed + ' error');
-    addRow(panel, 'Solicitudes XHR', stats.xhrSucceeded + ' OK / ' + stats.xhrFailed + ' error');
+    addRow(panel, 'Solicitudes Fetch', stats.fetchStarted + ' iniciadas · ' + Math.max(0, stats.fetchStarted - stats.fetchSucceeded - stats.fetchFailed) + ' pendientes · ' + stats.fetchSucceeded + ' OK · ' + stats.fetchFailed + ' error');
+    addRow(panel, 'Solicitudes XHR', stats.xhrStarted + ' iniciadas · ' + Math.max(0, stats.xhrStarted - stats.xhrSucceeded - stats.xhrFailed) + ' pendientes · ' + stats.xhrSucceeded + ' OK · ' + stats.xhrFailed + ' error');
     addRow(panel, 'Fallbacks WISP', String(stats.fallbacks));
     addRow(panel, 'Última actividad', stats.lastActivity || 'Sin actividad registrada');
     addRow(panel, 'Último éxito', stats.lastSuccess ? stats.lastSuccess.time : 'Ninguno');
