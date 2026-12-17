@@ -154,13 +154,17 @@ function timeout(p,ms,label){var t;return Promise.race([p,new Promise(function(_
 function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
 function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
 function wispDebug(){return /[?&]debug(?:=|&|$)/i.test(location.search);}
-function wispDiag(){if(!wispDebug())return false;try{console.info.apply(console,arguments);}catch(e){}return true;}
+/* Capture native console.info before the engine silences it, and export the
+   helpers so other wrapper IIFEs can never throw a ReferenceError on WISP
+   failure. */
+var wispNativeInfo=(typeof console!=="undefined"&&console.info)?console.info.bind(console):function(){};
+function wispDiag(){if(!wispDebug())return false;try{wispNativeInfo.apply(null,arguments);}catch(e){}return true;}
+window.wispDebug=wispDebug;window.wispDiag=wispDiag;
 function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;if(wispDebug())wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
 function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
 async function createClient(idx){var url=WISP_POOL[idx];var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
-async function getClient(forceNext){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');var idx=nextWispIndex(!!forceNext);if(idx<0){throw new Error('all WISP endpoints are temporarily cooling down');}currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;var p=clientPromises[idx];if(!p){p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});clientPromises[idx]=p;}var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);return {client:c,index:idx,url:WISP_POOL[idx]};}
-async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;var lastErr=null;for(var hop=0;hop<WISP_POOL.length;hop++){var info;try{info=await getClient(hop>0);}catch(e){lastErr=e;continue;}var c=info.client;var idx=info.index;try{var p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;if(st===403||st===429||st===502||st===503||st===504){var wait=st===403?180000:90000;markBad(idx,wait,'upstream HTTP '+st);lastErr=new TypeError('WISP upstream refused '+st);continue;}if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}catch(e){if(e&&e.name==='AbortError')throw e;markBad(idx,30000,e);lastErr=e;}}
-throw lastErr||new TypeError('all WISP endpoints failed');}
+async function getClient(forceNext){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=="function")throw new Error('LibcurlTransport.LibcurlClient unavailable');var idx=nextWispIndex(!!forceNext);if(idx<0){throw new Error('all WISP endpoints are temporarily cooling down');}currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;var p=clientPromises[idx];/* V12.1: after three transport failures, discard the cached client so the next request initializes a fresh WebSocket session instead of reusing a stale one. */if(p&&clientFailures[idx]>=3){clientPromises[idx]=null;try{p.then(function(c){try{c.close&&c.close();}catch(_ce){}}).catch(function(){});}catch(_ce2){}p=null;}if(!p){p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});clientPromises[idx]=p;}var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);return {client:c,index:idx,url:WISP_POOL[idx]};}
+async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;var lastErr=null,hop=0,redirs=0;/* V12.2: redirects follow on the SAME WISP endpoint so a short 3xx chain cannot consume the entire endpoint pool. Redirects are bounded at 5; the final 3xx is returned honestly. */while(hop<WISP_POOL.length){var info;try{info=await getClient(hop>0);}catch(e){lastErr=e;hop++;continue;}var c=info.client;var idx=info.index;try{var p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;clientFailures[idx]=0;if(st===403||st===429||st===502||st===503||st===504){var wait=st===403?180000:90000;markBad(idx,wait,'upstream HTTP '+st);lastErr=new TypeError('WISP upstream refused '+st);hop++;continue;}if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){if(++redirs>5)return new Response(p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}catch(e){if(e&&e.name==='AbortError')throw e;markBad(idx,30000,e);lastErr=e;hop++;}}throw lastErr||new TypeError('all WISP endpoints failed');}
 var nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send,nativeSet=XMLHttpRequest.prototype.setRequestHeader,nativeGet=XMLHttpRequest.prototype.getResponseHeader,nativeAll=XMLHttpRequest.prototype.getAllResponseHeaders,nativeAbort=XMLHttpRequest.prototype.abort;
 function ev(x,t){try{x.dispatchEvent(new Event(t));}catch(e){}}
 function def(o,n,g,set){try{Object.defineProperty(o,n,{configurable:true,enumerable:true,get:g,set:set});}catch(e){}}
@@ -183,6 +187,8 @@ XMLHttpRequest.prototype.getResponseHeader=function(n){var s=this.__gdWispXhrSta
 XMLHttpRequest.prototype.getAllResponseHeaders=function(){var s=this.__gdWispXhrState;if(!s)return nativeAll.apply(this,arguments);return s.rs<2?'':hall(s);};
 XMLHttpRequest.prototype.abort=function(){var s=this.__gdWispXhrState;if(!s)return nativeAbort.apply(this,arguments);s.ab=true;try{s.ctrl.abort();}catch(e){}s.rs=0;ev(this,'abort');ev(this,'loadend');};
 XMLHttpRequest.prototype.send=wsend;
+/* V12.1: connectivity restoration clears WISP endpoint cooldowns immediately. */
+window.addEventListener("online",function(){for(var i=0;i<WISP_POOL.length;i++)clientCooldownUntil[i]=0;});
 window.__gdOnlineTransport='cyberacademy-libcurl-wisp-pool-v1';
 })();
 </script><script>
@@ -257,13 +263,13 @@ function proxyXhrCloudflare(xhr){var type=(xhr.getResponseHeader("content-type")
 function proxyXhrShouldRetry(xhr){return retryable(xhr.status)||xhr.status===1027||proxyXhrCloudflare(xhr);}
 function retryProxyXhr(xhr,event){var state=xhr.__gdProxyState;if(!state)return false;if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}var next=nextProxy(state.target,state.index);if(event.type==="readystatechange"){if(state.inFlight&&next>=0&&xhr.readyState===4&&proxyXhrShouldRetry(xhr))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;if(event.type==="load"&&!proxyXhrShouldRetry(xhr)){state.inFlight=false;return false;}if(event.type!=="load"&&event.type!=="error"&&event.type!=="timeout")return false;if(xhr.status===429||xhr.status===1027||proxyXhrCloudflare(xhr))coolDown(window.__gdProxyBases[state.index]);if(next<0){state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.index=next;setTimeout(function(){var args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(window.__gdProxyBases[state.index],state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
 XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.__gdWispSend.apply(this,arguments);var xhr=this,account=this.__gdAccountState,state=this.__gdProxyState;if(account){account.body=arguments[0];account.inFlight=true;if(!account.listener){account.listener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryAccountXhr(xhr,event);},true);});}return nativeSend.apply(this,arguments);}if(this.__gdProxyScoreTarget&&missingScoreSession(arguments[0])){localScoreXhr(this,this.__gdProxyScoreTarget);return;}if(state){state.body=arguments[0];state.inFlight=true;if(!xhr.__gdProxyRetryListener){xhr.__gdProxyRetryListener=true;["load","error","timeout","loadend","readystatechange"].forEach(function(type){xhr.addEventListener(type,function(event){retryProxyXhr(xhr,event);},true);});}}return nativeSend.apply(this,arguments);};
+window.__gdProxyAttempt=attempt;
 })();
 
 
 /* gd-dynamic-ng-song-resolver */
 (function(){
 'use strict';
-
 /*
  * 2.2091 custom-song resolver.
  *
@@ -281,7 +287,6 @@ XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
-
 if (!window.__gdWispFetch || typeof window.__gdWispFetch !== 'function') {
   console.warn('[gd-ng-resolver] WISP transport unavailable; resolver not installed.');
   return;
@@ -290,66 +295,11 @@ if (!window.__gdWispFetch || typeof window.__gdWispFetch !== 'function') {
 var __gdNgOriginalBeforeSongCapture = window.__gdWispFetch;
 var __gdNgWispWithSongCapture = null;
 var __gdNgSongInfoLinks = new Map();
-var __gdNgSongInfoAt = new Map();
 var __gdNgSongNames = new Map();
 var __gdNgResolved = new Map();
-var __gdNgResolvedAt = new Map();
 var __gdNgInflight = new Map();
-var __gdNgGeneration = new Map();
-var __gdNgCacheTtl = 10 * 60 * 1000;
-var __gdNgCacheMax = 128;
-
-function __gdNgPruneCache() {
-  var now = Date.now();
-  __gdNgSongInfoAt.forEach(function(at, key) {
-    if (!at || now - at >= __gdNgCacheTtl) {
-      __gdNgSongInfoAt.delete(key);
-      __gdNgSongInfoLinks.delete(key);
-    }
-  });
-  __gdNgResolvedAt.forEach(function(at, key) {
-    if (!at || now - at >= __gdNgCacheTtl) {
-      __gdNgResolvedAt.delete(key);
-      __gdNgResolved.delete(key);
-    }
-  });
-  while (__gdNgResolved.size > __gdNgCacheMax) {
-    var oldestKey = __gdNgResolved.keys().next().value;
-    __gdNgResolved.delete(oldestKey);
-    __gdNgResolvedAt.delete(oldestKey);
-  }
-  while (__gdNgSongInfoLinks.size > __gdNgCacheMax) {
-    var oldestInfoKey = __gdNgSongInfoLinks.keys().next().value;
-    __gdNgSongInfoLinks.delete(oldestInfoKey);
-    __gdNgSongInfoAt.delete(oldestInfoKey);
-  }
-}
-
-function __gdNgInvalidateResolved(songId) {
-  __gdNgResolved.delete(songId);
-  __gdNgResolvedAt.delete(songId);
-}
-
-function __gdNgInvalidateSongUrl(songId) {
-  __gdNgInvalidateResolved(songId);
-  __gdNgSongInfoLinks.delete(songId);
-  __gdNgSongInfoAt.delete(songId);
-}
-
-function __gdNgTimeout(p, ms, label) {
-  var timer;
-  return Promise.race([
-    p,
-    new Promise(function(_, reject) {
-      timer = setTimeout(function() {
-        reject(new Error(label + ' timed out after ' + ms + 'ms'));
-      }, ms);
-    })
-  ]).finally(function() {
-    clearTimeout(timer);
-  });
-}
-
+/* V11 opt pass: the v5 __gdNgTimeout helper was removed - the v6 resolver
+   no longer calls it (grep-proven zero callers). */
 function __gdNgSongId(url) {
   try {
     var u = new URL(String(url || ''));
@@ -361,7 +311,6 @@ function __gdNgSongId(url) {
     return null;
   }
 }
-
 function __gdNgNormalizeUrl(raw) {
   var s = String(raw || '');
   s = s
@@ -370,7 +319,6 @@ function __gdNgNormalizeUrl(raw) {
     .replace(/&amp;/gi, '&');
   return s;
 }
-
 function __gdNgCleanMp3Url(raw) {
   var s = __gdNgNormalizeUrl(raw).replace(/[\\),\]}>'".]+$/g, '');
   try {
@@ -386,7 +334,6 @@ function __gdNgCleanMp3Url(raw) {
     return null;
   }
 }
-
 function __gdNgProxyMp3Url(mp3Url) {
   try {
     var u = new URL(mp3Url);
@@ -402,7 +349,6 @@ function __gdNgProxyMp3Url(mp3Url) {
 function __gdNgStoreSongInfo(text) {
   var raw = String(text || '').trim();
   if (!raw) return;
-
   /* Standard GD key/value response: 1~|~<songID>~|~...~|~10~|~<mp3>.
      IMPORTANT: field 10 can contain a literal https:// URL. Never use a
      parser that stops on ':' or the MP3 URL will be mistaken for a missing
@@ -413,7 +359,6 @@ function __gdNgStoreSongInfo(text) {
     var key = String(fields[i] || '').trim();
     if (/^\d+$/.test(key)) pairs[key] = fields[i + 1];
   }
-
   /* Also accept colon-delimited variants used by some webport/API paths. */
   if (!pairs['1'] || !pairs['10']) {
     var c = raw.split(':');
@@ -426,16 +371,74 @@ function __gdNgStoreSongInfo(text) {
   var songName = String(pairs['2'] || '').trim();
   var link = __gdNgCleanMp3Url(pairs['10'] || '');
   if (!/^\d{1,12}$/.test(songId)) return;
-
-  if (songName) __gdNgSongNames.set(songId, songName);
+  if (songName) { __gdNgSongNames.set(songId, songName); __gdNgCapMap(__gdNgSongNames); }
   if (!link) {
     console.log('[gd-ng-resolver] captured song-info metadata for ' + songId + ' without field 10; retaining song name for filename fallback');
     return;
   }
-
   __gdNgSongInfoLinks.set(songId, link);
-  __gdNgSongInfoAt.set(songId, Date.now());
+  __gdNgCapMap(__gdNgSongInfoLinks);
   console.log('[gd-ng-resolver] captured song-info MP3 for ' + songId + ' -> ' + link);
+}
+/* V12.1 hardening: the resolver's per-song Maps are session-capped. A long
+   browsing session sees hundreds of songs through getGJLevels21; the maps
+   hold only small strings but nothing here needed to grow without bound.
+   One oldest entry is dropped per insert past the cap (LRU-ish, bounded). */
+function __gdNgCapMap(m) {
+  try {
+    if (m.size > 512) {
+      var first = m.keys().next();
+      if (!first.done) m.delete(first.value);
+    }
+  } catch (_) {}
+}
+
+/* V12 custom-song fix: the engine NEVER calls getGJSongInfo for online
+   levels - song data arrives EMBEDDED in every getGJLevels21 search response
+   after the creators segment, as song records separated by ~:~ where each
+   record is a flat ~|~ key/value stream (1 = song id, 2 = the official song
+   name, 4 = author, 10 = the download URL or '-'). Lab-verified against a
+   real response (4 songs parsed; getGJSongInfo -1 bodies parse to nothing).
+   For songs whose song-info API returns -1 (505813 "The Maze Of Mayonnaise",
+   lab-proven twice) this embedded record is the ONLY source of the official
+   name - and the documented NG filename pattern turns it into the exact
+   downloadable URL. */
+function __gdNgCommitSongRecord(rec) {
+  if (!rec || !/^\d{1,12}$/.test(rec.id)) return;
+  if (rec.name && !__gdNgSongNames.has(rec.id)) { __gdNgSongNames.set(rec.id, rec.name); __gdNgCapMap(__gdNgSongNames); }
+  /* V12.1 hardening: the search responses carry the game's OWN current field
+     10 - overwrite a cached link with it instead of keeping the first one
+     forever (a stale link is exactly what the stale-URL refresh below has to
+     repair; a fresher official URL arriving through normal traffic prevents
+     the failure in the first place). */
+  var link = rec.link ? __gdNgCleanMp3Url(rec.link) : null;
+  if (link) { __gdNgSongInfoLinks.set(rec.id, link); __gdNgCapMap(__gdNgSongInfoLinks); }
+}
+function __gdNgStoreSongInfoList(text) {
+  var raw = String(text || '');
+  var start = raw.indexOf('#1~|~');
+  if (start < 0) return;
+  var chunks = raw.slice(start + 1).split('~:~');
+  var stored = 0;
+  for (var c = 0; c < chunks.length && stored < 64; ++c) {
+    var chunk = chunks[c];
+    if (chunk.indexOf('~|~') < 0) continue;
+    var fields = chunk.split('~|~');
+    var rec = null;
+    for (var i = 0; i + 1 < fields.length; i += 2) {
+      var key = String(fields[i] || '').trim();
+      var val = String(fields[i + 1] || '').trim();
+      if (key === '1' && /^\d{1,12}$/.test(val)) {
+        if (rec) { __gdNgCommitSongRecord(rec); rec = null; stored++; }
+        rec = { id: val, name: '', link: '' };
+      } else if (rec && key === '2') {
+        rec.name = val;
+      } else if (rec && key === '10') {
+        rec.link = val;
+      }
+    }
+    if (rec) { __gdNgCommitSongRecord(rec); rec = null; stored++; }
+  }
 }
 
 /* Capture exact field-10 MP3 URLs from the game's existing song-info traffic. */
@@ -446,17 +449,21 @@ __gdNgWispWithSongCapture = async function(input, init, target) {
     (typeof input === 'string' ? input : (input && input.url)) ||
     ''
   );
-
   if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(rawTarget)) {
     try {
       response.clone().text().then(__gdNgStoreSongInfo).catch(function(){});
+    } catch (_) {}
+  }
+  /* V12 custom-song fix: the search response carries the embedded songs. */
+  if (/\/database\/getGJLevels21\.php(?:[?#]|$)/i.test(rawTarget)) {
+    try {
+      response.clone().text().then(__gdNgStoreSongInfoList).catch(function(){});
     } catch (_) {}
   }
 
   return response;
 };
 window.__gdWispFetch = __gdNgWispWithSongCapture;
-
 /* Capture song-info responses that arrive through the game's XHR path too.
    The WISP XHR implementation does not pass these responses through
    window.__gdWispFetch, so fetch-only capture can miss valid song links. */
@@ -468,14 +475,18 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
     try {
       var state = xhr.__gdWispXhrState;
       var target = String((state && state.url) || xhr.responseURL || '');
-      if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(target) && !xhr.__gdNgSongInfoCaptureAttached) {
+      if (/\/database\/(?:getGJSongInfo|getGJLevels21)\.php(?:[?#]|$)/i.test(target) && !xhr.__gdNgSongInfoCaptureAttached) {
         xhr.__gdNgSongInfoCaptureAttached = true;
         xhr.addEventListener('load', function(){
           try {
             var body = '';
             if (xhr.responseType === '' || xhr.responseType === 'text') body = xhr.responseText || '';
             else if (xhr.responseType === 'arraybuffer' && xhr.response) body = new TextDecoder().decode(xhr.response);
-            if (body) __gdNgStoreSongInfo(body);
+            if (body) {
+              /* V12 custom-song fix: search responses carry embedded songs. */
+              if (/getGJLevels21/i.test(target)) __gdNgStoreSongInfoList(body);
+              else __gdNgStoreSongInfo(body);
+            }
           } catch (_) {}
         }, true);
       }
@@ -484,19 +495,20 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
   };
   try { Object.defineProperty(XMLHttpRequest.prototype, '__gdNgSongInfoCaptureV4', {value:true, configurable:true}); } catch (_) {}
 })();
-
 async function __gdNgGetSongInfoLink(songId) {
-  __gdNgPruneCache();
   var cached = __gdNgSongInfoLinks.get(songId);
-  var cachedAt = __gdNgSongInfoAt.get(songId) || 0;
-  if (cached && cachedAt && Date.now() - cachedAt < __gdNgCacheTtl) return cached;
-  if (cached) {
-    __gdNgSongInfoLinks.delete(songId);
-    __gdNgSongInfoAt.delete(songId);
-  }
-
+  if (cached) return cached;
   var body = 'secret=Wmfd2893gb&songID=' + encodeURIComponent(String(songId)) + '&gameVersion=22&binaryVersion=51&dvs=3';
-  var response = await __gdNgOriginalBeforeSongCapture(
+  /* V12.2 hardening: the song-info call now rides the page's FULL fetch
+     wrapper (WISP first, then the bounded proxy chain) instead of the raw
+     WISP transport. The old direct call had NO fallback below a total WISP
+     failure, so a temporary outage made every un-cached resolution die even
+     though the proxies were healthy; Fetch-path parity for resolver traffic
+     closes that gap. The capture wrapper stays in the path (window.fetch ->
+     __gdWispFetch -> capture -> raw WISP), so capture semantics are
+     unchanged, and the offline fast-path still short-circuits before any
+     doomed request. */
+  var response = await window.fetch(
     'https://www.boomlings.com/database/getGJSongInfo.php',
     {
       method:'POST',
@@ -510,7 +522,6 @@ async function __gdNgGetSongInfoLink(songId) {
     },
     'https://www.boomlings.com/database/getGJSongInfo.php'
   );
-
   if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
     throw new Error('song-info API returned HTTP ' + String(response && response.status || 0));
   }
@@ -547,64 +558,16 @@ function __gdNgBuildPatternMp3Url(songId, songName) {
   return 'https://audio.ngfiles.com/' + bucket + '/' + String(idNum) + '_' + name + '.mp3';
 }
 
-function __gdNgExtractMp3(html, songId) {
-  var text = __gdNgNormalizeUrl(html);
-  var re = /https?:\/\/(?:audio|audio-download)\.ngfiles\.com\/[^\s"'<>\\]+?\.mp3(?:\?[^\s"'<>\\]*)?/gi;
-  var matches = [];
-  var match;
-  while ((match = re.exec(text))) {
-    var url = __gdNgCleanMp3Url(match[0]);
-    if (url) matches.push(url);
-  }
+/* V11 opt pass: the v5 __gdNgExtractMp3 page-scrape extractor was removed -
+   the v6 resolver resolves song URLs from song-info field 10 / the official
+   song name instead (grep-proven zero callers). */
 
-  var unique = [];
-  var seen = Object.create(null);
-  for (var i = 0; i < matches.length; i++) {
-    var u = matches[i];
-    if (!seen[u]) {
-      seen[u] = true;
-      unique.push(u);
-    }
-  }
-
-  if (!unique.length) return null;
-
-  for (var j = 0; j < unique.length; j++) {
-    try {
-      var p = new URL(unique[j]).pathname;
-      if (new RegExp('(?:^|/)' + songId + '_', 'i').test(p)) return unique[j];
-      if (new RegExp('(?:^|/)' + songId + '\\.', 'i').test(p)) return unique[j];
-    } catch (_) {}
-  }
-
-  return unique[0];
-}
-
-async function __gdNgResolveSong(songId, forceRefresh) {
-  __gdNgPruneCache();
-
-  if (forceRefresh) {
-    __gdNgInvalidateResolved(songId);
-    __gdNgSongInfoLinks.delete(songId);
-    __gdNgSongInfoAt.delete(songId);
-  }
-
-  var cached = __gdNgResolved.get(songId);
-  var cachedAt = __gdNgResolvedAt.get(songId) || 0;
-  if (!forceRefresh && cached && cachedAt && Date.now() - cachedAt < __gdNgCacheTtl) {
-    return cached;
-  }
-  if (cached) __gdNgInvalidateResolved(songId);
-
-  if (!forceRefresh && __gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
-
-  var generation = (__gdNgGeneration.get(songId) || 0) + 1;
-  __gdNgGeneration.set(songId, generation);
-
+async function __gdNgResolveSong(songId) {
+  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
+  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
   var promise = (async function() {
     var known = __gdNgSongInfoLinks.get(songId);
     var songName = __gdNgSongNames.get(songId) || null;
-
     if (!known) {
       /* Do not scrape /audio/listen/<id> through the shared WISP transport.
          The exact song URL is exposed by the official Geometry Dash song API
@@ -633,37 +596,24 @@ async function __gdNgResolveSong(songId, forceRefresh) {
 
     var proxied = __gdNgProxyMp3Url(known);
     console.log('[gd-ng-resolver] song ' + songId + ' -> ' + proxied);
-    if (__gdNgGeneration.get(songId) === generation) {
-      __gdNgResolved.set(songId, proxied);
-      __gdNgResolvedAt.set(songId, Date.now());
-      __gdNgPruneCache();
-    }
+    __gdNgResolved.set(songId, proxied);
+    __gdNgCapMap(__gdNgResolved);
     return proxied;
   })().finally(function() {
-    if (__gdNgInflight.get(songId) === promise) {
-      __gdNgInflight.delete(songId);
-      if (__gdNgGeneration.get(songId) === generation) __gdNgGeneration.delete(songId);
-    }
+    __gdNgInflight.delete(songId);
   });
 
   __gdNgInflight.set(songId, promise);
   return promise;
 }
-
-function __gdNgBuildReplacementInput(input, url) {
-  if (typeof input === 'string') return url;
-  if (typeof Request !== 'undefined' && input instanceof Request) {
-    try { return new Request(url, input); }
-    catch (_) { return url; }
-  }
-  return url;
-}
+/* V12.1: __gdNgBuildReplacementInput removed - its only caller (the v7 fetch
+   path) fetched the resolved mp3Url string directly, so the rebuilt Request
+   was constructed and never used (grep-proven zero callers). */
 
 window.__gdResolveNgSongUrl = __gdNgResolveSong;
 window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 window.__gdNgSongNames = __gdNgSongNames;
-
 /* Direct browser-native fetch is the key transport fix. WISP stays intact for
    all unrelated traffic, but Newgrounds song MP3s no longer go through its
    broken TLS path. */
@@ -678,7 +628,6 @@ window.__gdWispFetch = async function(input, init, target) {
   if (!songId) {
     return __gdNgWispWithSongCapture.apply(this, arguments);
   }
-
   var method = String(
     (init && init.method) ||
     (input && input.method) ||
@@ -689,14 +638,48 @@ window.__gdWispFetch = async function(input, init, target) {
     return __gdNgWispWithSongCapture.apply(this, arguments);
   }
 
+  /* V12.3 DOWNLOAD SERVE - the intermittent play-then-download field failure's
+     root cause. The engine's play-time acquisition and its Download-button
+     request ride DIFFERENT shapes: play fetches the song URL from the level
+     data (an .ogg shape the local serving path answers from the session
+     tee), while the Download button re-requests the LEGACY
+     /audio/download/<id> route, whose URL has no audio extension, so
+     readLocalSong never sees it and this resolver was the only possible
+     server. When no fetchable mirror URL could be resolved (today's field-10
+     URLs are geometrydashfiles.b-cdn.net token links the NG-pattern resolver
+     must reject, and the reconstructed mirror filename can mismatch), the
+     download ended in the SILENT clean-404 verdict even though the engine had
+     PROVEN bytes for the exact song in the session tee (or the persistent
+     song cache) from the play seconds earlier. Those caches are therefore
+     AUTHORITATIVE sources for a download request: bytes the engine played
+     are bytes it can download. Zero network I/O, the same byte stream the
+     engine already decoded, bounded lookups, and the honest network verdicts
+     for songs that were never played stay unchanged. GET only (HEAD keeps
+     the network semantics). */
+  if (method === 'GET') {
+    try {
+      var localBytes = (typeof window.__gdSongTeeGet === 'function') ?
+        window.__gdSongTeeGet(songId) : null;
+      if ((!localBytes || !localBytes.byteLength) &&
+          typeof window.__gdSongCachePeek === 'function') {
+        localBytes = await window.__gdSongCachePeek(songId);
+      }
+      if (localBytes && localBytes.byteLength) {
+        if (window.wispDebug && window.wispDiag) window.wispDiag(
+          '[gd-ng-resolver] song ' + songId + ' download served from the local song cache (' +
+          localBytes.byteLength + ' B)');
+        return new Response(localBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' }
+        });
+      }
+    } catch (_ls) {}
+  }
+
   try {
     var mp3Url = await __gdNgResolveSong(songId);
     var nativeFetch = window.__gdNativeFetch;
     if (typeof nativeFetch !== 'function') throw new Error('native browser fetch bridge unavailable');
-
-    var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-    console.log('[gd-ng-resolver] native-proxy download for song ' + songId + ' -> ' + mp3Url);
-
     /* Never pass the game's AbortSignal into the actual MP3 transport.
        Downloads must be isolated from the shared WISP session. */
     var cleanHeaders = new Headers();
@@ -709,69 +692,101 @@ window.__gdWispFetch = async function(input, init, target) {
         qh.forEach(function(v, k) { cleanHeaders.set(k, v); });
       }
     } catch (_) {}
-
-    var songController = new AbortController();
-    var songTimer = setTimeout(function() {
-      try { songController.abort(); } catch (_) {}
-    }, 60000);
-    try {
-      var firstResponse = null;
-      var firstError = null;
-
+    /* V12.3 stale-resolution handling (refines the V12.1 hardening): a
+       memoized resolution can go STALE after it was cached (NG re-hosts
+       files, hotlink guards start answering 403, mirrors rotate, and the
+       reconstructed mirror filename can mismatch). A stale result (403/404/
+       410) now ALWAYS invalidates the memoized URL and the captured field-10
+       link - a PROVEN-bad URL must never survive in the memo - and, bounded
+       by the same counters as before, re-resolves ONCE per click through the
+       real resolver path (fresh getGJSongInfo via WISP + the official-name
+       pattern) and retries the download with the new URL. Bounds unchanged:
+       at most one refresh per attempt and two per song id (the counter
+       resets on any success), so a genuinely dead song still terminates in
+       an honest per-click failure with zero doomed proxy traffic - but it
+       now re-resolves from scratch on every fresh click instead of being
+       stuck forever on a memoized dead URL once the refresh budget ran out
+       (the old order kept the proven-bad URL memoized past the budget, which
+       made a deterministic pattern mismatch stick for the whole session).
+       The refresh never touches the dead legacy /audio/download route and
+       never poisons the shared WISP session (the retry rides the same
+       isolated native fetch). Temporary failures (5xx, 429, network) do NOT
+       invalidate anything. */
+    var refreshTries = window.__gdNgRefreshTries ||
+      (window.__gdNgRefreshTries = new Map());
+    var refreshes = refreshTries.get(songId) || 0;
+    for (var dlTry = 0; ; dlTry++) {
+      var songController = new AbortController();
+      var songTimer = setTimeout(function() {
+        try { songController.abort(); } catch (_) {}
+      }, 60000);
+      var res;
       try {
-        firstResponse = await nativeFetch(mp3Url, {
+        res = await nativeFetch(mp3Url, {
           method: method,
           headers: cleanHeaders,
           signal: songController.signal
         });
-      } catch (error) {
-        if (init && init.signal && init.signal.aborted) throw error;
-        firstError = error;
+      } finally {
+        clearTimeout(songTimer);
       }
-
-      if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
-        return firstResponse;
+      if (res && res.status >= 200 && res.status < 300) {
+        try { refreshTries.delete(songId); } catch (_) {}
+        return res;
       }
-
-      var firstStatus = firstResponse ? Number(firstResponse.status) || 0 : 0;
-      console.warn(
-        '[gd-ng-resolver] resolved MP3 failed for song ' + songId +
-        (firstError ? ': ' + firstError.message : ' with HTTP ' + firstStatus) +
-        '; refreshing once.'
-      );
-
-      __gdNgInvalidateSongUrl(songId);
-      mp3Url = await __gdNgResolveSong(songId, true);
-
-      firstResponse = await nativeFetch(mp3Url, {
-        method: method,
-        headers: cleanHeaders,
-        signal: songController.signal
-      });
-
-      if (!firstResponse || firstResponse.status >= 400) {
-        throw new Error(
-          'Refreshed Newgrounds MP3 returned HTTP ' +
-          String(firstResponse && firstResponse.status || 0)
-        );
+      var stale = res && (res.status === 403 || res.status === 404 ||
+        res.status === 410);
+      if (stale) {
+        __gdNgSongInfoLinks.delete(songId);
+        __gdNgResolved.delete(songId);
+        if (dlTry === 0 && refreshes < 2) {
+          try {
+            if (refreshTries.size > 256) refreshTries.clear();
+            refreshTries.set(songId, refreshes + 1);
+          } catch (_) {}
+          if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] song ' + songId +
+            ' URL answered HTTP ' + res.status + ' - refreshing the resolution');
+          mp3Url = await __gdNgResolveSong(songId);
+          continue;
+        }
       }
-
-      return firstResponse;
-    } finally {
-      clearTimeout(songTimer);
+      /* Non-recoverable status, or the refresh is exhausted: hand the engine
+         the honest HTTP status (its DOWNLOAD FAILED verdict) - no doomed
+         proxy chain, no WISP poisoning. A later click re-attempts (a stale
+         URL never stays memoized; only SUCCESSFUL resolutions are memoized
+         again). V12.3: one bounded console.warn per FAILED download names
+         the mechanism - console.warn stays native while the wrapper's
+         log/info channels are silenced post-boot, which is exactly why the
+         earlier failures looked silent in the field. Successful downloads
+         print nothing. */
+      console.warn('[gd-ng-resolver] song ' + songId + ' download failed: HTTP ' +
+        String(res ? res.status : 0) + ' from ' + String(mp3Url).slice(0, 120) +
+        (stale ? ' (URL invalidated; a later attempt resolves fresh)' : ''));
+      return res;
     }
   } catch (error) {
     /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
        failed song must never poison the shared WISP session used by online
-       features. */
-    if (wispDebug()) wispDiag('[gd-ng-resolver] native-proxy download failed for song ' + songId + '; WISP fallback intentionally disabled:', error);
-    throw error;
+       features.
+       V12: rethrowing handed the request to the generic fetch wrapper's
+       proxy fallback, which walked the boomlings proxy chain with the DEAD
+       legacy Newgrounds route - the field trace's 402/404 + origin-'null'
+       CORS spam before DOWNLOAD FAILED (the route returns 404 through every
+       proxy, so that chain can never deliver the MP3). A song the resolver
+       cannot resolve now gets a clean 404 Response: the engine's DOWNLOAD
+       FAILED verdict is unchanged and immediate, with zero doomed network
+       I/O and no console spam. A later click re-attempts resolution (only
+       SUCCESSFUL resolutions are memoized). V12.3: the one bounded warn
+       below makes the reason visible in the field (see the warn above). */
+    if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] song ' + songId + ' unresolvable - clean 404, no proxy fallback:', error);
+    console.warn('[gd-ng-resolver] song ' + songId + ' download failed: ' +
+      String((error && error.message) || error).slice(0, 160) +
+      ' - the song could not be resolved; a later attempt retries the resolution');
+    return new Response('', { status: 404, statusText: 'Not Found' });
   }
 };
-
-console.log('[gd-ng-resolver] native NGFiles proxy song resolver v6 installed');
+console.log('[gd-ng-resolver] native NGFiles proxy song resolver v7 installed (level-list song capture)');
 })();
-
 </script>
 <script>
 window.__framed=window.self!==window.top;
@@ -1643,7 +1658,7 @@ ensureTimer();
   }
   function buildMenu() {
     var style = document.createElement('style');
-    style.textContent = '#gdUtilityMenu{position:fixed;top:clamp(6px,1.4vmin,14px);right:clamp(6px,1.4vmin,14px);z-index:70;width:min(22.5em,calc(100vw - 2em));max-height:calc(100vh - 2em);max-height:calc(100dvh - 2em);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:1.15em;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:.67em;box-shadow:0 .67em 2.33em #0009;color:#ddd;font:clamp(7px,2.8vmin,12px)/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 .83em;color:#eee;font:1em monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:.5em}#gdUtilityMenu button{width:100%;padding:.58em .75em;border:1px solid #38383e;border-radius:.42em;background:#1b1b20;color:#ddd;text-align:left;font:inherit;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:.75em;color:#85858c;font-size:.83em}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:.92em}#gdMenuStatus:not(:empty){margin-top:.67em}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
+    style.textContent = '#gdUtilityMenu{position:fixed;top:14px;right:14px;z-index:70;width:min(270px,calc(100vw - 28px));box-sizing:border-box;padding:14px;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:8px;box-shadow:0 8px 28px #0009;color:#ddd;font:12px/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 10px;color:#eee;font:12px monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:6px}#gdUtilityMenu button{width:100%;padding:7px 9px;border:1px solid #38383e;border-radius:5px;background:#1b1b20;color:#ddd;text-align:left;font:12px monospace;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:9px;color:#85858c;font-size:10px}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:11px}#gdMenuStatus:not(:empty){margin-top:8px}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
     style.textContent += '#gdUtilityMenu button[aria-pressed="true"]{background:#292930;border-color:#777;color:#fff}';
     document.head.appendChild(style);
     menu = document.createElement('section');
@@ -2064,6 +2079,447 @@ ensureTimer();
     fail: fail
   };
 })();
+
+</script><script>
+(function () {
+  'use strict';
+  if (!window.GDAssets || window.GDAssets.__gdV123GluePatchWrapped) return;
+  var originalLoadScript = window.GDAssets.loadScript;
+  if (typeof originalLoadScript !== 'function') return;
+  window.GDAssets.loadScript = async function () {
+    var code = await originalLoadScript.apply(this, arguments);
+    try {
+      function gdGluePatch(from, to, label, tag) {
+        var T = tag || '[audio]';
+        try {
+          var n = 0, i = -1;
+          for (;;) { i = code.indexOf(from, i + 1); if (i < 0) break; n++; }
+          if (n === 1) { code = code.replace(from, to); if (typeof say === 'function') say(T + ' glue patch applied: ' + label); }
+          else if (typeof say === 'function') say(T + ' glue patch SKIPPED (' + n + ' anchors): ' + label);
+        } catch (e) { if (typeof say === 'function') say(T + ' glue patch error (' + label + '): ' + e); }
+      }
+              /* gdwebport V10F: the glue's first-yield init also installed a SECOND
+                 permanent requestAnimationFrame callback ("gdRafWatch") that fed an
+                 EMA of the display refresh into Module.gdRafInterval. That value has
+                 ZERO readers in loader build 251bf547 - grep-proven: the three
+                 occurrences are the init and the two EMA writes, and this build's
+                 yield (below) waits on a plain rAF without touching gdRafInterval
+                 (the e6fdse-generation yield that consumed it is not this build).
+                 So the watcher ran one closure call + two compares + arithmetic +
+                 a rAF scheduling EVERY FRAME FOREVER for nothing. Removing it leaves
+                 the ?fastframe MessageChannel, the hidden-tab 50 ms throttle and the
+                 rAF yield byte-identical; fail-open on anchor mismatch. */
+              gdGluePatch(
+                'Module.gdRafWatch = 1;\n      Module.gdRafInterval = 1e3 / 60;\n      Module.gdForceFast = /[?&]fastframe(=|&|$)/.test(location.search);\n      var last = 0;\n      var watch = function(t) {\n        if (last) {\n          var d = t - last;\n          if (d > 2 && d < 100) Module.gdRafInterval = Module.gdRafInterval * .9 + d * .1;\n        }\n        last = t;\n        requestAnimationFrame(watch);\n      };\n      requestAnimationFrame(watch);\n      var mc = new MessageChannel;',
+                'Module.gdRafWatch = 1;\n      Module.gdForceFast = /[?&]fastframe(=|&|$)/.test(location.search);\n      var mc = new MessageChannel;',
+                'dead gdRafInterval EMA watcher removed (zero consumers in build 251bf547)',
+                '[perf]');
+              /* op 18 seek: a target past the sound's end clamps to the final ms.
+                 The shim wrapped it to offset 0 and audibly restarted the song from
+                 the beginning while the engine's position state believed the
+                 channel had ended (start-position resumes against a wrong-length
+                 song hit exactly this). */
+              gdGluePatch(
+                '        c.base = b;\n        c.pausedAt = b;\n        c.ended = 0;',
+                '        c.base = (s3 && s3.len && b > s3.len) ? (s3.len - 1) : b;\n        c.pausedAt = c.base;\n        c.ended = 0;',
+                'seek-beyond-end clamp (op 18 base)');
+              gdGluePatch(
+                '          if (off2 >= s3.buf.duration) off2 = 0;',
+                '          if (off2 >= s3.buf.duration) off2 = Math.max(0, s3.buf.duration - 0.001);',
+                'seek-beyond-end clamp (op 18 restart)');
+              /* op 26 group delete: stop the group's channels first. A deleted
+                 group's channels are unreachable by later group ops (applyToGroup
+                 walks existing groups only), so their sources kept sounding
+                 forever - the "previous level's music keeps playing / doubled
+                 loudness" class. Re-parented channels (op 7) carry a new group id
+                 and are untouched. */
+              gdGluePatch(
+                '     case 26:\n      {\n        delete A.groups[a];\n        return 0;\n      }',
+                '     case 26:\n      {\n        /* gdwebport V9: a deleted group\'s channels would be unreachable\n           by later group ops - stop them now (the deletion\'s own intent).\n           Stop via A.stopCh - the exact call the shim\'s own group stop\n           (op 23) uses - so the channels keep the shim\'s normal\n           revivability and the no-orphaned-source guarantee (stopCh stops\n           src). The engine\'s group destructor (func 24714 in loader build\n           251bf547) always issues op 23 immediately before op 26, so this\n           stop is a redundant safety net for any direct op-26 caller. */\n        try {\n          A.applyToGroup(a, function (ch) {\n            if (ch) { try { A.stopCh(ch); } catch (e) {} }\n          });\n        } catch (e) {}\n        delete A.groups[a];\n        return 0;\n      }',
+                'group-delete channel stop (op 26)');
+              /* op 19 channel-is-playing: a stopped-but-revivable SONG channel
+                 (>=15s sound, revive closure stashed by the shim's stopCh, source
+                 already stopped) still reports playing. Op-traced on the real
+                 engine (both V8 and V9): death restart PAUSES the music (op 22) so
+                 isPlaying stays 1 and the engine restarts it directly on its real
+                 channel; the completion-screen Retry/Play Again STOPS the music
+                 (op 23), isPlaying flips to 0, and the engine resolves its pooled
+                 music handle to the recycled whoosh-SFX channel instead - the music
+                 setup (pitch/vol/loop/seek-to-offset/resume) lands on that short
+                 SFX channel and the level restarts silent (the V9 field regression,
+                 latent in V8 too whenever the song offset is shorter than the
+                 whoosh; the V8 retarget only caught offsets beyond the SFX length).
+                 Reporting the revivable song channel as playing keeps the engine on
+                 its direct restart path (lab-proven: seek+resume land on the real
+                 music channel, position advances). Short SFX (endStart_02 4.3s and
+                 every other stopCh'd sound) are unaffected by the 15s gate. */
+              gdGluePatch(
+                '     case 19:\n      {\n        var c = A.channels[a];\n        return (c && !c.ended) ? 1 : 0;\n      }',
+                '     case 19:\n      {\n        var c = A.channels[a];\n        if (c && c.ended && !c.src && c.__gdRevive != null) {\n          var s19 = A.sounds[c.sound];\n          if (s19 && s19.len >= 15000) return 1;\n        }\n        return (c && !c.ended) ? 1 : 0;\n      }',
+                'op19 revivable-song playing (completion retry)');
+              /* gdwebport V9R4: a sound that ends NATURALLY (src.onended - the level
+                 song finishing on the completion screen or during a long editor
+                 session) must leave its channel as revivable as the shim's own
+                 stopCh does. The stock handler nulls startFn without stashing it
+                 and disconnects the channel gain, so every later music restart
+                 path fails on that channel: the completion-screen Retry/Play Again
+                 resolves its pooled music handle to the recycled whoosh-SFX
+                 channel (op-19 has no stash to report - level restarts silent),
+                 and the editor/testmode start seeks+resumes into a dead channel
+                 with no startFn and a disconnected gain (testmode silent while
+                 SFX still work). Stash the start closure exactly like the
+                 V8-audio-fix stopCh wrapper does, and reconnect the gain to the
+                 channel's current group (or master) at the channel's volume. The
+                 source itself stays stopped (no orphaned sources); the closure is
+                 the shim's own start function, which the existing revive paths
+                 already invoke after resetting the channel state. */
+              gdGluePatch(
+                '          src.onended = function() {\n            if (ch.src === src) {\n              ch.base = s.len || ch.base;\n              ch.ended = 1;\n              ch.src = null;\n              ch.startFn = null;\n              try {\n                ch.gain.disconnect();\n              } catch (_) {}\n            }\n          };',
+                '          src.onended = function() {\n            if (ch.src === src) {\n              ch.base = s.len || ch.base;\n              ch.ended = 1;\n              ch.src = null;\n              if (ch.startFn) ch.__gdRevive = ch.startFn;\n              ch.startFn = null;\n              try {\n                ch.gain.disconnect();\n                var gdDest = (ch.group && A.groups[ch.group] && A.groups[ch.group].gain) ? A.groups[ch.group].gain : A.master;\n                if (gdDest) {\n                  ch.gain.connect(gdDest);\n                  ch.gain.gain.value = ch.vol;\n                }\n              } catch (_) {}\n            }\n          };',
+                'natural-end revivable channel (play)');
+              gdGluePatch(
+                '          src2.onended = function() {\n            if (c.src === src2) {\n              c.base = s3.len || c.base;\n              c.ended = 1;\n              c.src = null;\n              c.startFn = null;\n              try {\n                c.gain.disconnect();\n              } catch (_) {}\n            }\n          };',
+                '          src2.onended = function() {\n            if (c.src === src2) {\n              c.base = s3.len || c.base;\n              c.ended = 1;\n              c.src = null;\n              if (c.startFn) c.__gdRevive = c.startFn;\n              c.startFn = null;\n              try {\n                c.gain.disconnect();\n                var gdDest2 = (c.group && A.groups[c.group] && A.groups[c.group].gain) ? A.groups[c.group].gain : A.master;\n                if (gdDest2) {\n                  c.gain.connect(gdDest2);\n                  c.gain.gain.value = c.vol;\n                }\n              } catch (_) {}\n            }\n          };',
+                'natural-end revivable channel (seek)');
+      return code;
+    } catch (_) {
+      return code;
+    }
+  };
+  try { Object.defineProperty(window.GDAssets, '__gdV123GluePatchWrapped', {value:true, configurable:true}); } catch (_) { window.GDAssets.__gdV123GluePatchWrapped = true; }
+})();
+</script><script>
+(function () {
+  'use strict';
+  if (window.__gdV123SongBridgeInstalled) return;
+  window.__gdV123SongBridgeInstalled = true;
+
+  var SONG_TEE_MAX = 24 * 1024 * 1024;
+  var SONG_TEE_TOTAL = 48 * 1024 * 1024;
+  var GD_SONG_CACHE_MAX = 8;
+  var GD_SONG_CACHE_KEY = 'https://gdwebport.songs/';
+  var songTee = new Map(), songTeeTotal = 0;
+
+  function songTeePut(id, bytes) {
+    var key = String(id || '');
+    if (!/^\d{5,}$/.test(key) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return;
+    var prev = songTee.get(key);
+    if (prev) songTeeTotal -= prev.byteLength;
+    songTee.delete(key);
+    songTee.set(key, bytes);
+    songTeeTotal += bytes.byteLength;
+    while (songTeeTotal > SONG_TEE_TOTAL && songTee.size > 1) {
+      var oldest = songTee.keys().next().value;
+      var old = songTee.get(oldest);
+      if (old) songTeeTotal -= old.byteLength;
+      songTee.delete(oldest);
+    }
+  }
+
+  function songTeeGet(id) {
+    var key = String(id || '').replace(/^s(?=\d{5,})/i, '');
+    var b = songTee.get(key);
+    if (b) { songTee.delete(key); songTee.set(key, b); }
+    return b || null;
+  }
+
+  window.__gdSongTeeGet = songTeeGet;
+
+  function songPin(id, bytes) {
+    try {
+      var fs = window.Module && window.Module.FS;
+      id = String(id || '').replace(/^s(?=\d{5,})/i, '');
+      if (!fs || !fs.createDataFile || !/^\d{5,}$/.test(id) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return;
+      var paths = ['/C:\\' + id + '.ogg', '/' + id + '.ogg'];
+      for (var i = 0; i < paths.length; i++) {
+        try {
+          if (!fs.analyzePath(paths[i]).exists) {
+            var slash = paths[i].lastIndexOf('/');
+            fs.createDataFile(paths[i].slice(0, slash) || '/', paths[i].slice(slash + 1), bytes, true, true, true);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  function gdSongCacheStore(id, bytes) {
+    try {
+      id = String(id || '').replace(/^s(?=\d{5,})/i, '');
+      if (!('caches' in window) || !/^\d{5,}$/.test(id) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return;
+      var key = GD_SONG_CACHE_KEY + id + '.bin';
+      caches.open('gdwasm-songs').then(function (c) {
+        return c.match(key).then(function (hit) {
+          if (hit) return;
+          return c.put(key, new Response(bytes, {headers:{'Content-Type':'application/octet-stream'}})).then(function () {
+            return c.keys().then(function (ks) {
+              var songs = [];
+              for (var i = 0; i < ks.length; i++) if (String(ks[i].url).indexOf(GD_SONG_CACHE_KEY) === 0) songs.push(ks[i]);
+              while (songs.length > GD_SONG_CACHE_MAX) { try { c.delete(songs.shift()); } catch (_) {} }
+            });
+          });
+        });
+      }).catch(function () {});
+    } catch (_) {}
+  }
+
+  window.__gdSongCachePeek = function (id) {
+    try {
+      id = String(id || '').replace(/^s(?=\d{5,})/i, '');
+      if (!('caches' in window) || !/^\d{5,}$/.test(id)) return Promise.resolve(null);
+      return caches.open('gdwasm-songs').then(function (c) {
+        return c.match(GD_SONG_CACHE_KEY + id + '.bin').then(function (r) {
+          if (!r) return null;
+          return r.arrayBuffer().then(function (ab) { var u8 = new Uint8Array(ab); return u8.byteLength ? u8 : null; });
+        });
+      }).catch(function () { return null; });
+    } catch (_) { return Promise.resolve(null); }
+  };
+
+  function captureSoundData(soundId, p, len, name) {
+    try {
+      var mem = window.__gdWasmMem;
+      if (!mem || !len || len <= 0 || len > SONG_TEE_MAX) return;
+      var nm = (typeof name === 'number' && name > 0) ? (function () {
+        try {
+          var u8 = new Uint8Array(mem.buffer, name, 512), out = '';
+          for (var i = 0; i < 512 && u8[i]; i++) out += String.fromCharCode(u8[i]);
+          return out || String(name);
+        } catch (_) { return String(name); }
+      })() : String(name || '');
+      var songShaped = /\.(ogg|mp3)$/i.test(nm);
+      var minBytes = songShaped ? 96 * 1024 : 512 * 1024;
+      if (len < minBytes) return;
+      var cap = mem.buffer.byteLength;
+      var end = Math.min(cap, p + len);
+      if (!(p >= 0) || end <= p) return;
+      var bytes = new Uint8Array(mem.buffer, p, end - p).slice();
+      var ids = [], re = /\d{5,}/g, m;
+      while ((m = re.exec(nm))) if (ids.indexOf(m[0]) < 0) ids.push(m[0]);
+      if (!ids.length) return;
+      for (var j = 0; j < ids.length; j++) songTeePut(ids[j], bytes);
+      songPin(ids[0], bytes);
+      gdSongCacheStore(ids[0], bytes);
+      window.__gdTeeSoundKeys = window.__gdTeeSoundKeys || {};
+      window.__gdTeeSoundKeys[soundId] = {keys: ids, t: Date.now()};
+      window.__gdTeeKeyForSound = function (sid) {
+        try { var r = window.__gdTeeSoundKeys && window.__gdTeeSoundKeys[sid]; return r && r.keys && r.keys[0] || null; } catch (_) { return null; }
+      };
+    } catch (_) {}
+  }
+  window.__gdTeeSoundData = captureSoundData;
+
+  /* Capture the exact decoded song bytes at the engine's audio bridge. */
+  var oldInstantiate = window.GDAssets && window.GDAssets.instantiateWasm;
+  if (typeof oldInstantiate === 'function' && !window.GDAssets.__gdV123SongBridge) {
+    var wrappedInstantiate = function (imports, success) {
+      try {
+        if (imports && imports.env && typeof imports.env.gd_js_audio_sound_data === 'function' && !imports.env.gd_js_audio_sound_data.__gdV123Tee) {
+          var orig = imports.env.gd_js_audio_sound_data;
+          var wrapped = function (p, len, name) {
+            var id = orig.apply(this, arguments);
+            try { captureSoundData(id, p, len, name); } catch (_) {}
+            return id;
+          };
+          wrapped.__gdV123Tee = true;
+          imports.env.gd_js_audio_sound_data = wrapped;
+        }
+      } catch (_) {}
+      var success2 = function (instance, module) {
+        try { var ex = instance && instance.exports; if (ex && ex.memory) window.__gdWasmMem = ex.memory; } catch (_) {}
+        return success(instance, module);
+      };
+      return oldInstantiate.call(this, imports, success2);
+    };
+    wrappedInstantiate.__gdV123Wrapped = true;
+    window.GDAssets.instantiateWasm = wrappedInstantiate;
+    try { Object.defineProperty(window.GDAssets, '__gdV123SongBridge', {value:true, configurable:true}); } catch (_) { window.GDAssets.__gdV123SongBridge = true; }
+  }
+})();
+</script><script>
+/* V8 audio fix: the engine legitimately restarts level music on a channel
+   it already holds (stop -> seek -> resume in the playtest, pause-menu
+   Restart and Play Again flows), but the shim's stopCh() left stopped
+   channels unrevivable, and a stale recycled SFX-channel handle made the
+   resume land beyond that channel's own sound. Repairs on the shim's own
+   objects: stopCh stashes the start closure (__gdRevive) and keeps the
+   gain wired; unpauseCh revives stopped channels and retargets the
+   recycled-handle signature (position beyond the sound) to the real music
+   channel; play/seek give every channel observable base/pausedAt so the
+   recycled handle is caught at the seek step too. Normal play, retries and
+   first-time song loads untouched. */
+(function () {
+  'use strict';
+  var done = false;
+  function connectGain(A, ch) {
+    if (!ch || !ch.gain) return;
+    try { ch.gain.disconnect(); } catch (e1) {}
+    try {
+      var dest = (ch.group && A.groups[ch.group] && A.groups[ch.group].gain)
+        ? A.groups[ch.group].gain : A.master;
+      if (dest) { ch.gain.connect(dest); ch.gain.gain.value = ch.vol; }
+    } catch (e2) {}
+  }
+  function soundLen(A, ch) {
+    var s = ch && A.sounds[ch.sound];
+    return (s && s.buf) ? s.buf.duration * 1000 : 0;
+  }
+  /* The engine asked for position pos on a channel whose own sound ends
+     before it: the handle was recycled. Re-run the request on the level's
+     real music channel (most recent idle loaded non-looping channel whose
+     sound is long enough) and give the SFX channel its base back. */
+  function retarget(A, ch, pos) {
+    if (ch.__gdFixBusy) return false;
+    ch.__gdFixBusy = 1;
+    try {
+      var best = null, ids = Object.keys(A.channels);
+      for (var i = ids.length - 1; i >= 0; --i) {
+        var t = A.channels[ids[i]];
+        if (!t || t === ch || t.loop || t.src || t.__gdRevive == null) continue;
+        var len = soundLen(A, t);
+        if (len < pos || len <= 0) continue;
+        best = t; break;
+      }
+      if (!best) return false;
+      var tpos = Math.min(pos, soundLen(A, best) - 1);
+      ch.base = 0; ch.pausedAt = 0;
+      best.ended = 0; best.paused = false; best.pausedByGroup = false;
+      best.base = tpos; best.pausedAt = tpos;
+      if (best.src) { try { best.src.stop(); } catch (e3) {} best.src = null; }
+      connectGain(A, best);
+      var fn = best.__gdRevive;
+      if (fn) fn();
+      return true;
+    } catch (e4) { return false; } finally { ch.__gdFixBusy = 0; }
+  }
+  function watch(A, ch) {
+    if (!ch || ch.__gdWatched) return;
+    ch.__gdWatched = 1;
+    var raw = { base: ch.base || 0, pausedAt: ch.pausedAt || 0 };
+    try {
+      Object.defineProperty(ch, 'base', {
+        get: function () { return raw.base; },
+        set: function (v) {
+          raw.base = v;
+          try {
+            if (!ch.loop && !ch.__gdFixBusy && soundLen(A, ch) > 0 &&
+                v > soundLen(A, ch) + 50) retarget(A, ch, v);
+          } catch (e) {}
+        },
+        configurable: true
+      });
+      Object.defineProperty(ch, 'pausedAt', {
+        get: function () { return raw.pausedAt; },
+        set: function (v) { raw.pausedAt = v; },
+        configurable: true
+      });
+    } catch (e5) {}
+  }
+  function install(A) {
+    if (done || !A || !A.stopCh || !A.unpauseCh || !A.play || A.__gdV8AudioFix) return;
+    done = true;
+    var origStop = A.stopCh, origUnpause = A.unpauseCh, origPlay = A.play;
+    A.stopCh = function (ch) {
+      var revive = ch ? (ch.startFn || ch.__gdRevive) : null;
+      origStop.apply(this, arguments);
+      try {
+        if (ch) {
+          if (revive) ch.__gdRevive = revive;
+          connectGain(A, ch);
+        }
+      } catch (e) {}
+    };
+    A.unpauseCh = function (ch, fromGroup) {
+      try {
+        if (ch && ch.__gdRevive != null && !ch.src && !ch.loop &&
+            !(ch.group && A.groups[ch.group] && A.groups[ch.group].paused)) {
+          if (fromGroup && ch.pausedByGroup && !ch.ended) {
+            /* Ordering variant seen in the traced playtest flow: the engine
+               resumed the channel directly while its group was still paused
+               (that resume cleared the explicit pause but cannot restart a
+               stopped channel), so this group unpause is the engine's actual
+               restart. Run the revival for seeked stopped channels; long-dead
+               channels keep ended=1 and stay excluded. */
+            ch.pausedByGroup = false;
+            ch.ended = 0; ch.paused = false; ch.src = null;
+            connectGain(A, ch);
+            var fnG = ch.__gdRevive;
+            ch.__gdRevive();
+            try {
+              var sndG = A.sounds[ch.sound];
+              if (sndG && sndG.state === 0) {
+                sndG.onready = sndG.onready || [];
+                if (sndG.onready.indexOf(fnG) < 0) sndG.onready.push(fnG);
+              }
+            } catch (e8) {}
+            return;
+          } else if (!fromGroup && !ch.pausedByGroup) {
+          var len = soundLen(A, ch);
+          if (len > 0 && ch.base > len + 50) {
+            if (retarget(A, ch, ch.base)) return;
+          } else {
+            ch.ended = 0; ch.paused = false; ch.pausedByGroup = false; ch.src = null;
+            connectGain(A, ch);
+            var fn2 = ch.__gdRevive;
+            ch.__gdRevive();
+            /* Song still decoding: start() refused (buf missing). Re-queue the
+               closure so the decode completion starts the music at the
+               intended offset instead of leaving the playtest silent. */
+            try {
+              var snd2 = A.sounds[ch.sound];
+              if (snd2 && snd2.state === 0) {
+                snd2.onready = snd2.onready || [];
+                if (snd2.onready.indexOf(fn2) < 0) snd2.onready.push(fn2);
+              }
+            } catch (e9) {}
+            return;
+          }
+          }
+        }
+      } catch (e4) {}
+      return origUnpause.apply(this, arguments);
+    };
+    A.play = function () {
+      var id = origPlay.apply(this, arguments);
+      try {
+        watch(A, A.channels[id]);
+        /* V8 round 5: played-song tracking for the completion-exit reprobe
+           fallback. soundNew sounds carry .path (FS origin); sound_data
+           sounds carry .name (engine decode stream). */
+        var sndP = A.sounds[arguments[0]];
+        if (sndP) {
+          if (sndP.path !== undefined) {
+            if (sndP.len >= 30000) window.__gdLastFsMusicPlay = Date.now();
+          } else {
+            var keyP = window.__gdTeeKeyForSound ? window.__gdTeeKeyForSound(arguments[0]) : null;
+            if (keyP) {
+              gdTrace('song-play', 'tee song key ' + keyP);
+              var idsP = [keyP];
+              try {
+                var regP = window.__gdTeeSoundKeys && window.__gdTeeSoundKeys[arguments[0]];
+                if (regP && regP.keys && regP.keys.length) idsP = regP.keys.slice();
+              } catch (_re) {}
+              window.__gdLastTeeSongPlay = { t: Date.now(), key: keyP, ids: idsP };
+            }
+          }
+        }
+      } catch (e6) {}
+      return id;
+    };
+    var ids = Object.keys(A.channels);
+    for (var i = 0; i < ids.length; ++i) watch(A, A.channels[ids[i]]);
+    A.__gdV8AudioFix = 1;
+  }
+  var pollTries = 250; /* hard lifetime cap: 30s, so no broken state can
+                          ever leave this poll running forever */
+  var poll = setInterval(function () {
+    try {
+      var A = window.Module && window.Module.__gdAudio;
+      if (A) { install(A); if (done) clearInterval(poll); }
+    } catch (e) {}
+    if (--pollTries <= 0) clearInterval(poll);
+  }, 120);
+})();
+
 
 </script><script>var consoleEl = document.getElementById('console');
 var gdParams = new URLSearchParams(location.search);
@@ -3972,23 +4428,14 @@ var tips=[
 {text:'Use Import in the Tab menu to move your progress to another browser or device.'},
 {text:'The first load is the slowest. After that, the game files are cached.'},
 {text:'Online levels failing? Wait a moment and try again.'},
+{text:'Press Save progress in the Tab menu to force a save.'},
 {text:'Feedback and bug reports are welcome on GitHub (Issues tab):',link:'https://github.com/Ale7208/Geometry-Dash-webport',weight:2},
 {text:'Pro tip: Avoid the pointy triangles.'},
-{text:"Tip: If you think you're jumping too early, you're probably jumping too early."},
-{text:"Tip: Don't go to Bloodbath after beating Stereo Madness."},
-{text:'fire in the hole'},
-{text:'This loading bar is a lie'},
 {text:'Remember: The 99% fail is part of the experience.'},
 {text:'Your spacebar is crying for help.'},
 {text:"Practice mode is not cheating, it's therapy."},
 {text:'Tip: Blame the hitbox, never yourself.'},
 {text:'Counting your attempts... Error: Number too big.'},
-{text:'One more attempt means one more attempt. Probably.'},
-{text:"The level doesn't know you said this was your last attempt."},
-{text:'Coins are optional. Curiosity is not.'},
-{text:'A checkpoint is a tiny victory. Enjoy it.'},
-{text:"Don't rush the jump. The spikes aren't going anywhere."},
-{text:"The soundtrack is part of the challenge. You're welcome."},
 {text:'Pro tip: Blink after you beat the level.'},
 {text:'Tip: If the screen turns upside down, just flip your monitor.'},
 {text:'Have you tried turning your skill off and on again?'},
@@ -4008,66 +4455,7 @@ var tips=[
 {text:'Questions? Ask in the Q&A section of GitHub Discussions ',link:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',linkText:'https://github.com/Ale7208/Geometry-Dash-webport/discussions/categories/q-a',inlineLink:true},
 {text:'The official address is gd-webport.pages.dev. Any similar one is a copy made by someone else.'},
 {text:'Port by Bog. Modded by Ale7208.'},
-{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true},
-{text:'Skill issue detected. Restarting...'},
-{text:'Your next attempt will definitely be the one.'},
-{text:'The spike was innocent. Probably.'},
-{text:'Warning: Excessive confidence detected.'},
-{text:"You didn't fail. You discovered a new way to lose."},
-{text:'99% is just 100% with bad timing.'},
-{text:'Remember to collect the secret coins.'},
-{text:'The cube is not responsible for your decisions.'},
-{text:'Ship control: easier said than done.'},
-{text:'Practice mode: Your best friend and worst enemy.'},
-{text:'The wave demands precision.'},
-{text:'Dash or be dashed.'},
-{text:'Pro tip: Spikes are not collectible.'},
-{text:"Try not to hit anything. That's the objective."},
-{text:"Holding the jump button won't solve everything."},
-{text:'The pause button is not a checkpoint.'},
-{text:'Press Ctrl+W for a surprise!'},
-{text:'You can help this port reach more people by starring the project repository: ',link:'https://github.com/Ale7208/Geometry-Dash-Webport',linkText:'github.com/Ale7208/Geometry-Dash-Webport',inlineLink:true,weight:2},
-{text:"You had one job: Don't hit the spike."},
-{text:"Your death has been recorded. Thank you for your contribution."},
-{text:'The floor is lava. Literally.'},
-{text:"That wasn't lag. That was a skill issue."},
-{text:'Achievement unlocked: Died in a new way.'},
-{text:'Your best attempt is still waiting for you.'},
-{text:'Stereo Madness was just the tutorial.'},
-{text:'Clubstep wants to know your location.'},
-{text:'Deadlocked is not responsible for your sanity.'},
-{text:"Don't underestimate the triple spike."},
-{text:'Every demon has its day.'},
-{text:'The green orb is your friend. Usually.'},
-{text:'Pro tip: Gravity is not optional.'},
-{text:'Have you considered not dying?'},
-{text:'Remember: You can jump, but you cannot fly.'},
-{text:'If in doubt, blame the hitboxes.'},
-{text:'The next attempt has a 100% chance of happening.'},
-{text:'Found a bug? Report it on GitHub.'},
-{text:'Enjoying the Webport? Leave a star on GitHub!'},
-{text:'Keep your browser updated for the best experience.'},
-{text:'Hold down to keep jumping'},
-{text:'Listen to the music to help time your jumps'},
-{text:'Use practice mode to learn the layout of a level'},
-{text:"Spikes are not your friends, don't forget to jump"},
-{text:'Pro tip: Jump'},
-{text:"Pro tip: Don't crash"},
-{text:'Build your own levels using the level editor'},
-{text:"Customize your character's icon and color!"},
-{text:'Unlock new icons and colors by completing achievements!'},
-{text:'Go online to play other players levels!'},
-{text:'You can download all songs from the level select page!'},
-{text:'A wild RubRub appeared!'},
-{text:'RubRub was here'},
-{text:'Fake spikes are fake'},
-{text:"It's all in the timing"},
-{text:'Does anyone even read this?'},
-{text:"Why don't you go outside?"},
-{text:'Only one button required to crash'},
-{text:'Play, Crash, Rage, Quit, Repeat'},
-{text:'What if the spikes are the good guys?'},
-{text:'Press Save progress in the Tab menu to force a save.'}
+{text:'You can see my GitHub repositories at ',link:'https://github.com/Ale7208/',linkText:'https://github.com/Ale7208/',after:' I have very few repositories for now, but I may make more webports in the future.',inlineLink:true}
 ];
 var previousTip=-1;
 var tipHovered=false;
@@ -4436,10 +4824,6 @@ document.addEventListener('pointerdown',firstPointerDown,true);
   });
   document.addEventListener('pointerdown', function () { if (isFullscreen()) sync(); }, true);
 })();</script>
-<style id="gd-mobile-tab">
-#gdTabBtn{position:fixed;left:calc(10px + var(--gd-l));top:calc(10px + var(--gd-t));z-index:30;width:42px;height:42px;border-radius:50%;border:1px solid #555;background:rgba(10,10,10,.55);color:#eee;font:14px/1 monospace;display:none;padding:0;touch-action:manipulation;}
-@media (pointer:coarse){#gdTabBtn.on{display:block;}}
-</style>
 <style id="gd-mobile-pause">
 #gdPauseBtn{position:fixed;right:calc(10px + var(--gd-r));top:calc(10px + var(--gd-t));z-index:30;width:42px;height:42px;border-radius:50%;border:1px solid #555;background:rgba(10,10,10,.55);color:#eee;font:13px/1 monospace;display:none;padding:0;touch-action:manipulation;}
 @media (pointer:coarse){#gdPauseBtn.on{display:block;}}
@@ -4506,80 +4890,4 @@ document.addEventListener('pointerdown',firstPointerDown,true);
       navigator.storage.persist().catch(function () {});
     } catch (e) {}
   });
-})();</script><script>(function () {
-  'use strict';
-  var isMobile = navigator.userAgentData
-    ? navigator.userAgentData.mobile
-    : /Android|iPhone|iPad|iPod|Mobile|IEMobile|Windows Phone/i.test(navigator.userAgent) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!isMobile || !window.matchMedia('(pointer: coarse)').matches) return;
-  var b = document.createElement('button');
-  b.id = 'gdTabBtn';
-  b.type = 'button';
-  b.textContent = 'Tab';
-  b.setAttribute('aria-label', 'Press Tab');
-  b.title = 'Tab';
-  document.body.appendChild(b);
-  b.classList.add('on');
-  b.addEventListener('click', function (e) {
-    e.preventDefault();
-    e.stopPropagation();
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true
-    }));
-    window.dispatchEvent(new KeyboardEvent('keyup', {
-      key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true
-    }));
-    b.blur();
-  });
-})();</script>
-<script id="gd-landscape-fullscreen">(function () {
-  'use strict';
-  var mobile = navigator.userAgentData
-    ? navigator.userAgentData.mobile
-    : /Android|iPhone|iPad|iPod|Mobile|IEMobile|Windows Phone/i.test(navigator.userAgent) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!mobile || !window.matchMedia('(pointer: coarse)').matches) return;
-
-  var pending = false;
-  var wasLandscape = isLandscape();
-
-  function isLandscape() {
-    if (screen.orientation && typeof screen.orientation.type === 'string') {
-      return screen.orientation.type.indexOf('landscape') === 0;
-    }
-    return window.matchMedia('(orientation: landscape)').matches;
-  }
-
-  function syncOrientation() {
-    var landscape = isLandscape();
-    if (landscape && !wasLandscape && !isFullscreen()) pending = true;
-    wasLandscape = landscape;
-  }
-
-  function isFullscreen() {
-    return !!(document.fullscreenElement || document.webkitFullscreenElement ||
-      document.mozFullScreenElement || document.msFullscreenElement);
-  }
-
-  if (wasLandscape && !isFullscreen()) pending = true;
-  window.addEventListener('orientationchange', syncOrientation, { passive: true });
-  window.addEventListener('resize', syncOrientation, { passive: true });
-
-  document.addEventListener('pointerdown', function () {
-    if (!pending || !isLandscape() || isFullscreen()) return;
-    var root = document.documentElement;
-    var request = root.requestFullscreen || root.webkitRequestFullscreen ||
-      root.mozRequestFullScreen || root.msRequestFullscreen;
-    if (!request) return;
-    try {
-      var result = request.call(root);
-      if (result && typeof result.then === 'function') {
-        result.then(function () { pending = false; }).catch(function () {});
-      } else {
-        pending = false;
-      }
-    } catch (e) {}
-  }, true);
-})();</script>
-</body></html>
+})();</script></body></html>
