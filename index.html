@@ -276,14 +276,10 @@ window.__gdProxyAttempt=attempt;
  * The game can request the legacy Newgrounds route:
  *   https://www.newgrounds.com/audio/download/<songID>
  *
- * Modern Geometry Dash song-info responses contain the exact MP3 URL in
- * field 10. The verified browser-safe mirror is ngfiles-proxy.b-cdn.net,
- * which mirrors the audio.ngfiles.com path and returns CORS headers.
- *
- * We therefore prefer the exact song URL learned from the official song-info
- * response, replace only its host, and fetch it with the browser's native
- * fetch implementation (not WISP). The old Newgrounds-page resolver remains
- * as a fallback for cases where the song-info response is unavailable.
+ * Modern Geometry Dash song-info responses contain the canonical MP3 URL
+ * in field 10. Keep that Newgrounds CDN destination unchanged and carry it
+ * through the existing libcurl/WISP transport. A second official CDN hostname
+ * is tried only as a bounded fallback.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
@@ -335,15 +331,171 @@ function __gdNgCleanMp3Url(raw) {
   }
 }
 function __gdNgProxyMp3Url(mp3Url) {
+  /* Keep the canonical Newgrounds CDN URL unchanged. The existing WISP/libcurl
+     transport is responsible for carrying the request; do not rewrite it to an
+     unverified third-party mirror. */
+  return String(mp3Url || '');
+}
+function __gdNgAlternateMp3Url(mp3Url) {
   try {
-    var u = new URL(mp3Url);
+    var u = new URL(String(mp3Url || ''));
     var host = u.hostname.toLowerCase();
-    if (host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com') {
-      u.hostname = 'ngfiles-proxy.b-cdn.net';
+    if (host === 'audio.ngfiles.com') {
+      u.hostname = 'audio-download.ngfiles.com';
+      return u.href;
+    }
+    if (host === 'audio-download.ngfiles.com') {
+      u.hostname = 'audio.ngfiles.com';
       return u.href;
     }
   } catch (_) {}
-  return mp3Url;
+  return null;
+}
+
+/* Newgrounds' CDN is a normal HTTPS origin and is the preferred transport for
+   songs. libcurl/WISP is still the compatibility fallback, but an intermittent
+   CURLE 35 (SSL connect error) must not turn into a failed song download when
+   the browser itself can reach the same canonical CDN URL. Keep this helper
+   strictly limited to the official CDN hosts; never fetch the legacy
+   newgrounds.com/audio/download route directly. */
+function __gdNgUsableWebOrigin() {
+  try {
+    return location.protocol !== 'file:' && String(location.origin || '') !== 'null';
+  } catch (_) {
+    return false;
+  }
+}
+
+function __gdNgSongHeaders(init) {
+  var headers = new Headers();
+  try {
+    var source = init && init.headers ? new Headers(init.headers) : null;
+    if (source) {
+      source.forEach(function(v, k) {
+        k = String(k).toLowerCase();
+        /* Browser-controlled headers are intentionally not copied. */
+        if (k === 'user-agent' || k === 'host' || k === 'origin' || k === 'referer') return;
+        if (k === 'range' || k === 'accept') headers.set(k, v);
+      });
+    }
+  } catch (_) {}
+  if (!headers.has('Accept')) headers.set('Accept', 'audio/mpeg,audio/ogg,*/*');
+  return headers;
+}
+
+function __gdNgLooksLikeSongResponse(response) {
+  try {
+    if (!response || response.status < 200 || response.status >= 300) return false;
+    var ct = response.headers && response.headers.get ? String(response.headers.get('content-type') || '').toLowerCase() : '';
+    /* Proxies may preserve application/octet-stream or omit Content-Type entirely;
+       reject only obvious HTML/text error pages so the issue-168 hotlink voice
+       page can never be mistaken for a successful MP3 download. */
+    if (ct.indexOf('text/html') >= 0 || ct.indexOf('text/plain') >= 0) return false;
+    return true;
+  } catch (_) {
+    return !!response;
+  }
+}
+
+async function __gdNgNativeSongFetch(target, init) {
+  /* A file:// page has origin "null". Newgrounds intentionally does not expose
+     these CDN responses to that origin, so native fetch MUST NOT be attempted
+     there: it can return HTTP 200 while the browser correctly rejects the
+     response with CORS. Native CDN fetch is therefore only a hosted-origin path. */
+  if (!__gdNgUsableWebOrigin()) return null;
+  var native = window.__gdNativeFetch;
+  if (typeof native !== 'function') return null;
+  var canonical = __gdNgCleanMp3Url(target);
+  if (!canonical) return null;
+  var candidates = [canonical];
+  var alternate = __gdNgAlternateMp3Url(canonical);
+  if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
+  var headers = __gdNgSongHeaders(init);
+
+  for (var i = 0; i < candidates.length; i++) {
+    var controller = new AbortController();
+    var timer = setTimeout(function() { try { controller.abort(); } catch (_) {} }, 25000);
+    try {
+      var response = await native(candidates[i], {
+        method: 'GET', headers: headers, redirect: 'follow', credentials: 'omit',
+        cache: 'no-store', signal: controller.signal
+      });
+      if (__gdNgLooksLikeSongResponse(response)) return response;
+      if (response && (response.status === 403 || response.status === 404 || response.status === 410 || response.status >= 500)) continue;
+    } catch (e) {
+      if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] native CDN attempt failed for ' + candidates[i] + ':', e);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+async function __gdNgProxySongFetch(target, init) {
+  var fallback = window.__gdWispXhrProxyFallback;
+  if (typeof fallback !== 'function') return null;
+  var canonical = __gdNgCleanMp3Url(target);
+  if (!canonical) return null;
+  var candidates = [canonical];
+  var alternate = __gdNgAlternateMp3Url(canonical);
+  if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
+
+  for (var i = 0; i < candidates.length; i++) {
+    try {
+      var response = await fallback(candidates[i], {
+        method: 'GET',
+        headers: Object.fromEntries(__gdNgSongHeaders(init)),
+        redirect: 'follow',
+        credentials: 'omit',
+        signal: init && init.signal ? init.signal : undefined
+      }, candidates[i]);
+      if (__gdNgLooksLikeSongResponse(response)) return response;
+    } catch (e) {
+      if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] proxy CDN attempt failed for ' + candidates[i] + ':', e);
+    }
+  }
+  return null;
+}
+
+async function __gdNgSongFetch(target, init) {
+  var nativeResponse = await __gdNgNativeSongFetch(target, init);
+  if (nativeResponse) return nativeResponse;
+
+  /* On file:// the proxy is the primary cross-origin transport. It avoids the
+     browser's null-origin CORS restriction and does not depend on a libcurl
+     TLS handshake. This is intentionally the same proxy infrastructure already
+     used by the webport's generic WISP fallback, not a new third-party mirror. */
+  var proxyResponse = await __gdNgProxySongFetch(target, init);
+  if (proxyResponse) return proxyResponse;
+
+  var canonical = __gdNgCleanMp3Url(target);
+  var alternate = __gdNgAlternateMp3Url(canonical);
+  var candidates = [];
+  if (canonical) candidates.push(canonical);
+  if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
+
+  for (var i = 0; i < candidates.length; i++) {
+    /* WISP/libcurl is now the last-resort transport. The underlying WISP pool
+       already rotates endpoints and cools failed sessions; trying both official
+       Newgrounds CDN hostnames here gives a second server-side TLS route before
+       declaring the song unavailable. */
+    try {
+      var response = await __gdOriginalBeforeSongCapture(candidates[i], init, candidates[i]);
+      if (__gdNgLooksLikeSongResponse(response)) return response;
+    } catch (e) {
+      if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] WISP CDN attempt failed for ' + candidates[i] + ':', e);
+    }
+  }
+  return null;
+}
+
+function __gdNgCaptureSuccessfulSongResponse(response, songId) {
+  try {
+    if (!response || !response.ok || typeof window.__gdStoreSongBytes !== 'function') return;
+    response.clone().arrayBuffer().then(function (ab) {
+      if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(songId, ab);
+    }).catch(function(){});
+  } catch (_) {}
 }
 
 function __gdNgStoreSongInfo(text) {
@@ -416,9 +568,16 @@ function __gdNgCommitSongRecord(rec) {
 }
 function __gdNgStoreSongInfoList(text) {
   var raw = String(text || '');
-  var start = raw.indexOf('#1~|~');
-  if (start < 0) return;
-  var chunks = raw.slice(start + 1).split('~:~');
+  if (!raw) return;
+  var source = raw;
+  var hashParts = raw.split('#');
+  if (hashParts.length >= 3 && hashParts[2]) source = hashParts[2];
+  var chunks;
+  if (source.indexOf('~:~') >= 0) {
+    chunks = source.split('~:~');
+  } else {
+    chunks = source.split(/(?=1~\|~\d{1,12}(?:~|$))/g);
+  }
   var stored = 0;
   for (var c = 0; c < chunks.length && stored < 64; ++c) {
     var chunk = chunks[c];
@@ -437,18 +596,30 @@ function __gdNgStoreSongInfoList(text) {
         rec.link = val;
       }
     }
-    if (rec) { __gdNgCommitSongRecord(rec); rec = null; stored++; }
+    if (rec) { __gdNgCommitSongRecord(rec); stored++; }
   }
 }
 
+
 /* Capture exact field-10 MP3 URLs from the game's existing song-info traffic. */
 __gdNgWispWithSongCapture = async function(input, init, target) {
-  var response = await __gdNgOriginalBeforeSongCapture.apply(this, arguments);
   var rawTarget = String(
     target ||
     (typeof input === 'string' ? input : (input && input.url)) ||
     ''
   );
+  var isSongAudio = !!__gdNgSongId(rawTarget) || /(?:\.mp3|\.ogg)(?:[?#]|$)/i.test(rawTarget);
+  if (isSongAudio) {
+    var songResponse = await __gdNgSongFetch(rawTarget, init);
+    if (songResponse) {
+      __gdNgCaptureSuccessfulSongResponse(songResponse, (function(){
+        var m = /(?:^|\/)(\d{5,})(?:_[^\/?#]*)?\.(?:mp3|ogg)(?:[?#]|$)/i.exec(rawTarget);
+        return m ? m[1] : __gdNgSongId(rawTarget);
+      })());
+      return songResponse;
+    }
+  }
+  var response = await __gdNgOriginalBeforeSongCapture.apply(this, arguments);
   if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(rawTarget)) {
     try {
       response.clone().text().then(__gdNgStoreSongInfo).catch(function(){});
@@ -460,6 +631,21 @@ __gdNgWispWithSongCapture = async function(input, init, target) {
       response.clone().text().then(__gdNgStoreSongInfoList).catch(function(){});
     } catch (_) {}
   }
+  /* Capture real song responses at the network boundary as well. The audio
+     bridge normally sees the decoded bytes, but the network capture makes
+     the play -> exit -> download handoff independent of loader timing. */
+  try {
+    var audioIdMatch = /(?:^|\/)(\d{5,})(?:_[^\/?#]*)?\.(?:mp3|ogg)(?:[?#]|$)/i.exec(rawTarget);
+    var legacyId = __gdNgSongId(rawTarget);
+    var captureId = audioIdMatch ? audioIdMatch[1] : legacyId;
+    var ct = response && response.headers ? String(response.headers.get('content-type') || '').toLowerCase() : '';
+    var looksLikeSong = !!captureId && (ct.indexOf('audio') >= 0 || /\/audio\/download\//i.test(rawTarget) || /\.(?:mp3|ogg)(?:[?#]|$)/i.test(rawTarget));
+    if (looksLikeSong && response && response.ok && typeof window.__gdStoreSongBytes === 'function') {
+      response.clone().arrayBuffer().then(function (ab) {
+        if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(captureId, ab);
+      }).catch(function(){});
+    }
+  } catch (_) {}
 
   return response;
 };
@@ -475,7 +661,9 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
     try {
       var state = xhr.__gdWispXhrState;
       var target = String((state && state.url) || xhr.responseURL || '');
-      if (/\/database\/(?:getGJSongInfo|getGJLevels21)\.php(?:[?#]|$)/i.test(target) && !xhr.__gdNgSongInfoCaptureAttached) {
+      var isSongInfoRequest = /\/database\/(?:getGJSongInfo|getGJLevels21)\.php(?:[?#]|$)/i.test(target);
+      var isSongAudioRequest = /(?:^|\/)(\d{5,})(?:_[^\/?#]*)?\.(?:mp3|ogg)(?:[?#]|$)/i.test(target) || !!__gdNgSongId(target);
+      if ((isSongInfoRequest || isSongAudioRequest) && !xhr.__gdNgSongInfoCaptureAttached) {
         xhr.__gdNgSongInfoCaptureAttached = true;
         xhr.addEventListener('load', function(){
           try {
@@ -484,9 +672,32 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
             else if (xhr.responseType === 'arraybuffer' && xhr.response) body = new TextDecoder().decode(xhr.response);
             if (body) {
               /* current custom-song fix: search responses carry embedded songs. */
-              if (/getGJLevels21/i.test(target)) __gdNgStoreSongInfoList(body);
-              else __gdNgStoreSongInfo(body);
+              if (isSongInfoRequest) {
+                if (/getGJLevels21/i.test(target)) __gdNgStoreSongInfoList(body);
+                else __gdNgStoreSongInfo(body);
+              }
             }
+            /* Some builds acquire level audio through XHR instead of fetch. Capture
+               those successful MP3/OGG responses too, so play -> exit -> download
+               can use the exact bytes that were already played. */
+            try {
+              var audioIdMatch = /(?:^|\/)(\d{5,})(?:_[^\/?#]*)?\.(?:mp3|ogg)(?:[?#]|$)/i.exec(target);
+              var legacyAudioId = __gdNgSongId(target);
+              var audioId = audioIdMatch ? audioIdMatch[1] : legacyAudioId;
+              if (audioId && xhr.status >= 200 && xhr.status < 300 &&
+                  typeof window.__gdStoreSongBytes === 'function') {
+                var xr = xhr.response;
+                if (xr instanceof ArrayBuffer) {
+                  if (xr.byteLength >= 16 * 1024) window.__gdStoreSongBytes(audioId, xr);
+                } else if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(xr)) {
+                  if (xr.byteLength >= 16 * 1024) window.__gdStoreSongBytes(audioId, xr.buffer.slice(xr.byteOffset, xr.byteOffset + xr.byteLength));
+                } else if (typeof Blob !== 'undefined' && xr instanceof Blob) {
+                  xr.arrayBuffer().then(function (ab) {
+                    if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(audioId, ab);
+                  }).catch(function(){});
+                }
+              }
+            } catch (_) {}
           } catch (_) {}
         }, true);
       }
@@ -495,9 +706,9 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
   };
   try { Object.defineProperty(XMLHttpRequest.prototype, '__gdNgSongInfoCapture', {value:true, configurable:true}); } catch (_) {}
 })();
-async function __gdNgGetSongInfoLink(songId) {
+async function __gdNgGetSongInfoLink(songId, forceRefresh) {
   var cached = __gdNgSongInfoLinks.get(songId);
-  if (cached) return cached;
+  if (!forceRefresh && cached) return cached;
   var body = 'secret=Wmfd2893gb&songID=' + encodeURIComponent(String(songId)) + '&gameVersion=22&binaryVersion=51&dvs=3';
   /* current hardening: the song-info call now rides the page's FULL fetch
      wrapper (WISP first, then the bounded proxy chain) instead of the raw
@@ -535,6 +746,67 @@ async function __gdNgGetSongInfoLink(songId) {
   };
 }
 
+
+/* Resolve missing custom-song metadata from the game's own level-search song list.
+   Some song-info requests legitimately return -1 or omit field 10, while
+   getGJLevels21 responses carry the embedded song object used by the game. */
+async function __gdNgGetEmbeddedSongInfo(songId, forceRefresh) {
+  var id = String(songId || '');
+  var cachedLink = __gdNgSongInfoLinks.get(id) || null;
+  var cachedName = __gdNgSongNames.get(id) || null;
+  if (!forceRefresh && (cachedLink || cachedName)) return { link: cachedLink, name: cachedName };
+
+  var params = new URLSearchParams();
+  params.set('secret', 'Wmfd2893gb');
+  params.set('gameVersion', '22');
+  params.set('binaryVersion', '51');
+  params.set('dvs', '3');
+  params.set('type', '0');
+  params.set('str', '');
+  params.set('song', id);
+  params.set('customSong', '1');
+  params.set('page', '0');
+  params.set('total', '0');
+  params.set('diff', '-');
+  params.set('len', '-');
+  params.set('uncompleted', '0');
+  params.set('onlyCompleted', '0');
+  params.set('featured', '0');
+  params.set('original', '0');
+  params.set('twoPlayer', '0');
+  params.set('coins', '0');
+  params.set('star', '0');
+  params.set('noStar', '0');
+
+  try {
+    var response = await window.fetch(
+      'https://www.boomlings.com/database/getGJLevels21.php',
+      {
+        method: 'POST',
+        headers: {
+          'Accept': 'text/plain,*/*',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': ' '
+        },
+        body: params.toString(),
+        redirect: 'manual'
+      },
+      'https://www.boomlings.com/database/getGJLevels21.php'
+    );
+    if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+      return {link: __gdNgSongInfoLinks.get(id) || null, name: __gdNgSongNames.get(id) || null};
+    }
+    var text = '';
+    try { text = await response.text(); } catch (_) {}
+    if (text) __gdNgStoreSongInfoList(text);
+  } catch (_) {}
+
+  return {
+    link: __gdNgSongInfoLinks.get(id) || null,
+    name: __gdNgSongNames.get(id) || null
+  };
+}
+
 /* Newgrounds has a documented filename/path pattern for audio IDs >= 469775:
    audio.ngfiles.com/(ID rounded down to the nearest 1000)/
    (ID)_(sanitized song name).mp3
@@ -562,19 +834,33 @@ function __gdNgBuildPatternMp3Url(songId, songName) {
    the current resolver resolves song URLs from song-info field 10 / the official
    song name instead (grep-proven zero callers). */
 
-async function __gdNgResolveSong(songId) {
-  if (__gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
-  if (__gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
+async function __gdNgResolveSong(songId, forceRefresh) {
+  if (!forceRefresh && __gdNgResolved.has(songId)) return __gdNgResolved.get(songId);
+  if (!forceRefresh && __gdNgInflight.has(songId)) return __gdNgInflight.get(songId);
+  var existing = __gdNgInflight.get(songId);
+  if (forceRefresh && existing) {
+    try { await existing; } catch (_) {}
+  }
   var promise = (async function() {
-    var known = __gdNgSongInfoLinks.get(songId);
+    var known = forceRefresh ? null : (__gdNgSongInfoLinks.get(songId) || null);
     var songName = __gdNgSongNames.get(songId) || null;
     if (!known) {
-      /* Do not scrape /audio/listen/<id> through the shared WISP transport.
-         The exact song URL is exposed by the official Geometry Dash song API
-         (field 10) when available. If field 10 is absent but field 2 contains
-         the official song name, use the documented Newgrounds filename pattern
-         for IDs >= 469775 as a deterministic fallback. */
-      var info = await __gdNgGetSongInfoLink(songId);
+      /* Prefer a fresh embedded song object when this is a forced refresh. This
+         repairs stale field-10 URLs instead of immediately reusing the cached
+         name/link pair from the failed attempt. */
+      var embedded = await __gdNgGetEmbeddedSongInfo(songId, !!forceRefresh);
+      if (embedded && typeof embedded === 'object') {
+        known = embedded.link || null;
+        songName = embedded.name || songName;
+      } else if (embedded) {
+        known = embedded;
+      }
+    }
+
+    if (!known) {
+      /* The dedicated song-info endpoint is a secondary source. On a forced
+         refresh it is also bypassed from its per-song link cache. */
+      var info = await __gdNgGetSongInfoLink(songId, !!forceRefresh);
       if (info && typeof info === 'object') {
         known = info.link || null;
         songName = info.name || songName;
@@ -594,18 +880,19 @@ async function __gdNgResolveSong(songId) {
       throw new Error('official song-info response did not provide field 10 or a usable song name for song ' + songId);
     }
 
-    var proxied = __gdNgProxyMp3Url(known);
-    console.log('[gd-ng-resolver] song ' + songId + ' -> ' + proxied);
-    __gdNgResolved.set(songId, proxied);
+    var canonical = __gdNgProxyMp3Url(known);
+    console.log('[gd-ng-resolver] canonical MP3 URL for song ' + songId + ' -> ' + canonical);
+    __gdNgResolved.set(songId, canonical);
     __gdNgCapMap(__gdNgResolved);
-    return proxied;
+    return canonical;
   })().finally(function() {
-    __gdNgInflight.delete(songId);
+    if (__gdNgInflight.get(songId) === promise) __gdNgInflight.delete(songId);
   });
 
   __gdNgInflight.set(songId, promise);
   return promise;
 }
+
 /* current: __gdNgBuildReplacementInput removed - its only caller (the current fetch
    path) fetched the resolved mp3Url string directly, so the rebuilt Request
    was constructed and never used (grep-proven zero callers). */
@@ -678,10 +965,17 @@ window.__gdWispFetch = async function(input, init, target) {
 
   try {
     var mp3Url = await __gdNgResolveSong(songId);
-    var nativeFetch = window.__gdNativeFetch;
-    if (typeof nativeFetch !== 'function') throw new Error('native browser fetch bridge unavailable');
-    /* Never pass the game's AbortSignal into the actual MP3 transport.
-       Downloads must be isolated from the shared WISP session. */
+    /* Transport order is centralized here: hosted-origin native fetch (when
+       CORS permits) -> existing project proxy pool -> WISP/libcurl across both
+       official Newgrounds CDN hosts. file:// skips native fetch automatically. */
+    var songNetworkDownload = await __gdNgSongFetch(mp3Url, init);
+    if (songNetworkDownload && songNetworkDownload.status >= 200 && songNetworkDownload.status < 300) {
+      __gdNgCaptureSuccessfulSongResponse(songNetworkDownload, songId);
+      return songNetworkDownload;
+    }
+    /* Never pass the game's AbortSignal into unrelated shared WISP work.
+       Each MP3 attempt gets its own controller, while the actual destination
+       remains the canonical Newgrounds CDN URL. */
     var cleanHeaders = new Headers();
     try {
       if (init && init.headers) {
@@ -716,26 +1010,50 @@ window.__gdWispFetch = async function(input, init, target) {
       (window.__gdNgRefreshTries = new Map());
     var refreshes = refreshTries.get(songId) || 0;
     for (var dlTry = 0; ; dlTry++) {
-      var songController = new AbortController();
-      var songTimer = setTimeout(function() {
-        try { songController.abort(); } catch (_) {}
-      }, 60000);
-      var res;
-      try {
-        res = await nativeFetch(mp3Url, {
-          method: method,
-          headers: cleanHeaders,
-          signal: songController.signal
-        });
-      } finally {
-        clearTimeout(songTimer);
+      var candidates = [mp3Url];
+      var alternateUrl = __gdNgAlternateMp3Url(mp3Url);
+      if (alternateUrl && candidates.indexOf(alternateUrl) < 0) candidates.push(alternateUrl);
+      var res = null;
+      var lastStaleStatus = 0;
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var candidate = candidates[ci];
+        var songController = new AbortController();
+        var songTimer = setTimeout(function() {
+          try { songController.abort(); } catch (_) {}
+        }, 60000);
+        try {
+          /* Use the existing libcurl/WISP transport with the canonical CDN URL.
+             Do not rewrite the destination into a proxy hostname. */
+          res = await __gdNgOriginalBeforeSongCapture(candidate, {
+            method: method,
+            headers: cleanHeaders,
+            signal: songController.signal
+          }, candidate);
+        } catch (candidateError) {
+          res = null;
+          if (ci === candidates.length - 1) throw candidateError;
+          continue;
+        } finally {
+          clearTimeout(songTimer);
+        }
+        if (res && res.status >= 200 && res.status < 300) {
+          try { refreshTries.delete(songId); } catch (_) {}
+          try {
+            if (typeof window.__gdStoreSongBytes === 'function') {
+              res.clone().arrayBuffer().then(function (ab) {
+                if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(songId, ab);
+              }).catch(function(){});
+            }
+          } catch (_) {}
+          return res;
+        }
+        if (res && (res.status === 403 || res.status === 404 || res.status === 410)) {
+          lastStaleStatus = res.status;
+          continue;
+        }
+        if (ci === candidates.length - 1) break;
       }
-      if (res && res.status >= 200 && res.status < 300) {
-        try { refreshTries.delete(songId); } catch (_) {}
-        return res;
-      }
-      var stale = res && (res.status === 403 || res.status === 404 ||
-        res.status === 410);
+      var stale = lastStaleStatus === 403 || lastStaleStatus === 404 || lastStaleStatus === 410;
       if (stale) {
         __gdNgSongInfoLinks.delete(songId);
         __gdNgResolved.delete(songId);
@@ -745,8 +1063,14 @@ window.__gdWispFetch = async function(input, init, target) {
             refreshTries.set(songId, refreshes + 1);
           } catch (_) {}
           if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] song ' + songId +
-            ' URL answered HTTP ' + res.status + ' - refreshing the resolution');
-          mp3Url = await __gdNgResolveSong(songId);
+            ' CDN URL answered HTTP ' + lastStaleStatus + ' - refreshing song metadata');
+          mp3Url = await __gdNgResolveSong(songId, true);
+          var refreshedSongNetworkDownload = await __gdNgSongFetch(mp3Url, init);
+          if (refreshedSongNetworkDownload && refreshedSongNetworkDownload.status >= 200 && refreshedSongNetworkDownload.status < 300) {
+            __gdNgCaptureSuccessfulSongResponse(refreshedSongNetworkDownload, songId);
+            try { refreshTries.delete(songId); } catch (_) {}
+            return refreshedSongNetworkDownload;
+          }
           continue;
         }
       }
@@ -785,7 +1109,7 @@ window.__gdWispFetch = async function(input, init, target) {
     return new Response('', { status: 404, statusText: 'Not Found' });
   }
 };
-console.log('[gd-ng-resolver] native NGFiles proxy song resolver installed (level-list song capture)');
+console.log('[gd-ng-resolver] canonical Newgrounds CDN song resolver installed (WISP + level-list capture)');
 })();
 </script>
 <script>
@@ -2261,6 +2585,19 @@ ensureTimer();
       }).catch(function () {});
     } catch (_) {}
   }
+
+  window.__gdStoreSongBytes = function (id, bytes) {
+    try {
+      id = String(id || '').replace(/^s(?=\d{5,})/i, '');
+      if (!/^\d{5,}$/.test(id) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return false;
+      var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      songTeePut(id, u8);
+      try { songPin(id, u8); } catch (_) {}
+      try { gdSongCacheStore(id, u8); } catch (_) {}
+      return true;
+    } catch (_) { return false; }
+  };
+
 
   window.__gdSongCachePeek = function (id) {
     try {
