@@ -274,13 +274,11 @@ XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.
  *   https://www.newgrounds.com/audio/download/<songID>
  *
  * Modern Geometry Dash song-info responses contain the exact MP3 URL in
- * field 10. The verified browser-safe mirror is ngfiles-proxy.b-cdn.net,
- * which mirrors the audio.ngfiles.com path and returns CORS headers.
+ * field 10. Keep that canonical Newgrounds URL unchanged.
  *
- * We therefore prefer the exact song URL learned from the official song-info
- * response, replace only its host, and fetch it with the browser's native
- * fetch implementation (not WISP). The old Newgrounds-page resolver remains
- * as a fallback for cases where the song-info response is unavailable.
+ * Only the MP3 download is routed through the three dedicated Ale7208 Workers.
+ * Geometry Dash API/account requests continue to use WISP and never use these
+ * Workers. Browser-direct MP3 access remains the final audio-only fallback.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
