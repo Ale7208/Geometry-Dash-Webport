@@ -3468,7 +3468,9 @@ if (/\.mp3$/i.test(path) &&
   } catch (unlinkError) {
     console.error('[audio] failed to remove invalid cached MP3 ' + path, unlinkError);
   }
-  try { removeSavedSongRecords(filename.toLowerCase()); } catch (_) {}
+  if (!fs.__gdSongDeleteHook) {
+    try { removeSavedSongRecords(filename.toLowerCase()); } catch (_) {}
+  }
   return null;
 }
 return { path: path, bytes: bytes };
