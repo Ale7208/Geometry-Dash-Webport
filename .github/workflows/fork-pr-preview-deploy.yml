@@ -124,31 +124,9 @@ jobs:
               return;
             }
 
-            // Match the exact PR recorded by this run's artifact. Do not use the
-            // first PR associated with the SHA: multiple PRs can share a commit.
-            const associatedPRs = await github.paginate(
-              github.rest.repos.listPullRequestsAssociatedWithCommit,
-              {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                commit_sha: run.head_sha,
-                per_page: 100
-              }
-            );
-            const associatedPR = associatedPRs.find(candidate =>
-              candidate.number === metadata.pr_number &&
-              candidate.head?.sha === metadata.head_sha &&
-              candidate.head?.ref === metadata.head_branch &&
-              candidate.head?.repo?.full_name === metadata.head_repository &&
-              candidate.base?.repo?.full_name === metadata.base_repository &&
-              candidate.base?.ref === metadata.base_branch
-            );
-
-            if (!associatedPR) {
-              core.info("The artifact's PR is no longer associated with this commit; skipping this stale preview run.");
-              core.setOutput("is_fork", "false");
-              return;
-            }
+            // The artifact contains an exact PR number and is checked against the live PR
+            // below. Do not use listPullRequestsAssociatedWithCommit here: GitHub may
+            // omit fork-head commits from that endpoint, which incorrectly skips valid previews.
 
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
