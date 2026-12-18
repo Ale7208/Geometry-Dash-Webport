@@ -71,6 +71,8 @@ test('WISP promotes endpoints with better measured latency', () => {
 test('WISP cools down failed endpoints and skips them', () => {
   const { api, setNow } = makeWispManager();
   api.bad(0, 30000, 'simulated timeout');
+  api.bad(1, 100000, 'keep alternate cooling down');
+  api.bad(2, 100000, 'keep alternate cooling down');
   assert.notEqual(api.next(false, []), 0);
   setNow(131000);
   assert.equal(api.next(false, []), 0);
