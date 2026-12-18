@@ -96,4 +96,7 @@ jobs:
               checked += 1
 
           print(f"JavaScript syntax check passed ({checked} checks).")
+
+      - name: Test Newgrounds MP3 response validation
+        run: node --test tests/newgrounds-audio-validation.test.cjs
           PY
