@@ -780,7 +780,7 @@ async function __gdNgLooksLikeSongResponse(response, method) {
         }
       }
     } finally {
-      try { await reader.cancel(); } catch (_) {}
+      try { reader.cancel().catch(function(){}); } catch (_) {}
     }
     return valid;
   } catch (_) {
