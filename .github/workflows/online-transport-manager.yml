@@ -1,0 +1,17 @@
+name: Online transport manager tests
+
+on:
+  push:
+    branches: [main, feat/smart-adaptive-online-transport]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test adaptive online transport selection
+        run: node --test tests/online-transport-manager.test.cjs
