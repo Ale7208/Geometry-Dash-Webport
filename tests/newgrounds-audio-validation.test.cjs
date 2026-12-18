@@ -64,14 +64,16 @@ vm.runInContext(
 );
 
 function mpegFrame() {
-  return Uint8Array.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]);
+  const bytes = new Uint8Array(417);
+  bytes.set([0xff, 0xfb, 0x90, 0x64], 0);
+  return bytes;
 }
 
 function id3Mp3() {
-  return Uint8Array.from([
-    0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00
-  ]);
+  const bytes = new Uint8Array(427);
+  bytes.set([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0);
+  bytes.set(mpegFrame(), 10);
+  return bytes;
 }
 
 test('accepts an MP3 MPEG frame with an audio MIME type', async () => {
@@ -109,6 +111,10 @@ test('rejects text and JSON error bodies', async () => {
   });
   assert.equal(await sandbox.validateResponse(textResponse, 'GET'), false);
   assert.equal(await sandbox.validateResponse(jsonResponse, 'GET'), false);
+});
+
+test('rejects a truncated MPEG frame header', () => {
+  assert.equal(sandbox.isValidMp3(Uint8Array.from([0xff, 0xfb, 0x90, 0x64])), false);
 });
 
 test('rejects an ID3 marker without a valid MPEG frame', async () => {
