@@ -667,6 +667,155 @@ window.__gdNgSongNames = __gdNgSongNames;
 /* Direct browser-native fetch is the key transport fix. WISP stays intact for
    all unrelated traffic, but Newgrounds song MP3s no longer go through its
    broken TLS path. */
+/* Validate the actual audio payload, not just its HTTP status or MIME type.
+   Newgrounds hotlink protection can return an HTML voice page with HTTP 200.
+   MP3 frames may be preceded by an ID3v2 tag, so inspect its declared offset. */
+function __gdIsValidMp3Bytes(value) {
+  var bytes;
+  try {
+    if (value instanceof Uint8Array) bytes = value;
+    else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+    else if (ArrayBuffer.isView(value)) {
+      bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    } else {
+      return false;
+    }
+  } catch (_) {
+    return false;
+  }
+
+  if (bytes.length < 4) return false;
+
+  function mpegFrameLength(offset) {
+    if (offset < 0 || offset + 3 >= bytes.length) return 0;
+    var first = bytes[offset];
+    var second = bytes[offset + 1];
+    var third = bytes[offset + 2];
+    if (first !== 0xff || (second & 0xe0) !== 0xe0) return 0;
+
+    var version = (second >> 3) & 3;
+    var layer = (second >> 1) & 3;
+    var bitrateIndex = (third >> 4) & 15;
+    var sampleRateIndex = (third >> 2) & 3;
+    if (version === 1 || layer === 0 || bitrateIndex === 0 ||
+        bitrateIndex === 15 || sampleRateIndex === 3) return 0;
+
+    var mpeg1Bitrates = [
+      [],
+      [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],
+      [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0],
+      [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0]
+    ];
+    var mpeg2Bitrates = [
+      [],
+      [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+      [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+      [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0]
+    ];
+    var layerIndex = layer;
+    var bitrate = (version === 3 ? mpeg1Bitrates : mpeg2Bitrates)[layerIndex][bitrateIndex];
+    var sampleRate = [44100, 48000, 32000][sampleRateIndex];
+    if (version === 2) sampleRate /= 2;
+    else if (version === 0) sampleRate /= 4;
+    if (!bitrate || !sampleRate) return 0;
+
+    var padding = (third >> 1) & 1;
+    if (layer === 3) return (Math.floor(12 * bitrate * 1000 / sampleRate) + padding) * 4;
+    if (layer === 1 && version !== 3) {
+      return Math.floor(72 * bitrate * 1000 / sampleRate) + padding;
+    }
+    return Math.floor(144 * bitrate * 1000 / sampleRate) + padding;
+  }
+
+  var start = 0;
+  if (bytes.length >= 3 &&
+      bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    if (bytes.length < 10) return false;
+    for (var i = 6; i < 10; i++) {
+      if (bytes[i] & 0x80) return false;
+    }
+    var tagSize = (bytes[6] << 21) | (bytes[7] << 14) |
+      (bytes[8] << 7) | bytes[9];
+    start = 10 + tagSize;
+    if (start + 4 > bytes.length) return false;
+    var taggedFrameLength = mpegFrameLength(start);
+    return taggedFrameLength > 0 && start + taggedFrameLength <= bytes.length;
+  }
+
+  var limit = Math.min(bytes.length - 3, 65536);
+  for (var offset = 0; offset < limit; offset++) {
+    var frameLength = mpegFrameLength(offset);
+    if (frameLength > 0 && offset + frameLength <= bytes.length) return true;
+  }
+  return false;
+}
+window.__gdIsValidMp3Bytes = __gdIsValidMp3Bytes;
+
+async function __gdNgLooksLikeSongResponse(response, method) {
+  try {
+    if (!response || response.status < 200 || response.status >= 300) return false;
+
+    var contentType = '';
+    try {
+      contentType = response.headers && response.headers.get ?
+        String(response.headers.get('content-type') || '').toLowerCase() : '';
+    } catch (_) {}
+    if (contentType.indexOf('text/') === 0 ||
+        contentType.indexOf('application/json') >= 0 ||
+        contentType.indexOf('application/xml') >= 0 ||
+        contentType.indexOf('application/xhtml+xml') >= 0 ||
+        contentType.indexOf('application/javascript') >= 0) {
+      return false;
+    }
+
+    if (String(method || 'GET').toUpperCase() === 'HEAD') return true;
+    if (typeof response.clone !== 'function') return false;
+
+    var copy = response.clone();
+    if (!copy.body || typeof copy.body.getReader !== 'function') {
+      if (typeof copy.arrayBuffer !== 'function') return false;
+      return __gdIsValidMp3Bytes(await copy.arrayBuffer());
+    }
+
+    var reader = copy.body.getReader();
+    var chunks = [];
+    var total = 0;
+    var valid = false;
+    var maxInspectBytes = 1024 * 1024;
+
+    try {
+      while (total < maxInspectBytes) {
+        var part = await reader.read();
+        if (part.done) break;
+        if (!part.value) continue;
+
+        var chunk = part.value instanceof Uint8Array ?
+          part.value : new Uint8Array(part.value);
+        var take = Math.min(chunk.byteLength, maxInspectBytes - total);
+        if (!take) break;
+        chunks.push(chunk.subarray(0, take));
+        total += take;
+
+        var sample = new Uint8Array(total);
+        var position = 0;
+        for (var j = 0; j < chunks.length; j++) {
+          sample.set(chunks[j], position);
+          position += chunks[j].byteLength;
+        }
+        if (__gdIsValidMp3Bytes(sample)) {
+          valid = true;
+          break;
+        }
+      }
+    } finally {
+      try { reader.cancel().catch(function(){}); } catch (_) {}
+    }
+    return valid;
+  } catch (_) {
+    return false;
+  }
+}
+
 window.__gdWispFetch = async function(input, init, target) {
   var raw = String(
     target ||
@@ -729,7 +878,7 @@ window.__gdWispFetch = async function(input, init, target) {
         firstError = error;
       }
 
-      if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
+      if (!firstError && await __gdNgLooksLikeSongResponse(firstResponse, method)) {
         return firstResponse;
       }
 
@@ -749,10 +898,10 @@ window.__gdWispFetch = async function(input, init, target) {
         signal: songController.signal
       });
 
-      if (!firstResponse || firstResponse.status >= 400) {
+      if (!(await __gdNgLooksLikeSongResponse(firstResponse, method))) {
         throw new Error(
-          'Refreshed Newgrounds MP3 returned HTTP ' +
-          String(firstResponse && firstResponse.status || 0)
+          'Refreshed Newgrounds response is not a valid MP3 (HTTP ' +
+          String(firstResponse && firstResponse.status || 0) + ')'
         );
       }
 
@@ -3337,7 +3486,22 @@ checked[path] = true;
 if (tried) tried.push(path);
 if (!fs.analyzePath(path).exists) return null;
 try {
-return { path: path, bytes: fs.readFile(path) };
+var bytes = fs.readFile(path);
+if (/\.mp3$/i.test(path) &&
+    typeof window.__gdIsValidMp3Bytes === 'function' &&
+    !window.__gdIsValidMp3Bytes(bytes)) {
+  console.warn('[audio] removing invalid cached MP3: ' + path);
+  try {
+    if (fs.unlink) fs.unlink(path);
+  } catch (unlinkError) {
+    console.error('[audio] failed to remove invalid cached MP3 ' + path, unlinkError);
+  }
+  if (!fs.__gdSongDeleteHook) {
+    try { removeSavedSongRecords(filename.toLowerCase()); } catch (_) {}
+  }
+  return null;
+}
+return { path: path, bytes: bytes };
 } catch (e) {
 console.error('[audio] failed to read saved song ' + path, e);
 throw e;
