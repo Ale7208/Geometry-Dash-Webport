@@ -712,7 +712,7 @@ function __gdIsValidMp3Bytes(value) {
       [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
       [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0]
     ];
-    var layerIndex = layer === 3 ? 0 : (layer === 2 ? 1 : 2);
+    var layerIndex = layer;
     var bitrate = (version === 3 ? mpeg1Bitrates : mpeg2Bitrates)[layerIndex][bitrateIndex];
     var sampleRate = [44100, 48000, 32000][sampleRateIndex];
     if (version === 2) sampleRate /= 2;
