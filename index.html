@@ -716,6 +716,7 @@ async function __gdNgFetchWorkerMp3(mp3Url, requestOptions) {
   }
   throw lastError || new Error('All Newgrounds Workers failed (last HTTP ' + lastStatus + ')');
 }
+window.__gdNgFetchWorkerMp3 = __gdNgFetchWorkerMp3;
 window.__gdResolveNgSongUrl = __gdNgResolveSong;
 window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
