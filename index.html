@@ -686,19 +686,45 @@ function __gdIsValidMp3Bytes(value) {
 
   if (bytes.length < 4) return false;
 
-  function isMpegFrame(offset) {
-    if (offset < 0 || offset + 3 >= bytes.length) return false;
+  function mpegFrameLength(offset) {
+    if (offset < 0 || offset + 3 >= bytes.length) return 0;
     var first = bytes[offset];
     var second = bytes[offset + 1];
     var third = bytes[offset + 2];
-    if (first !== 0xff || (second & 0xe0) !== 0xe0) return false;
+    if (first !== 0xff || (second & 0xe0) !== 0xe0) return 0;
 
     var version = (second >> 3) & 3;
     var layer = (second >> 1) & 3;
-    var bitrate = (third >> 4) & 15;
-    var sampleRate = (third >> 2) & 3;
-    return version !== 1 && layer !== 0 &&
-      bitrate !== 0 && bitrate !== 15 && sampleRate !== 3;
+    var bitrateIndex = (third >> 4) & 15;
+    var sampleRateIndex = (third >> 2) & 3;
+    if (version === 1 || layer === 0 || bitrateIndex === 0 ||
+        bitrateIndex === 15 || sampleRateIndex === 3) return 0;
+
+    var mpeg1Bitrates = [
+      [],
+      [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],
+      [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0],
+      [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0]
+    ];
+    var mpeg2Bitrates = [
+      [],
+      [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+      [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+      [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0]
+    ];
+    var layerIndex = layer === 3 ? 0 : (layer === 2 ? 1 : 2);
+    var bitrate = (version === 3 ? mpeg1Bitrates : mpeg2Bitrates)[layerIndex][bitrateIndex];
+    var sampleRate = [44100, 48000, 32000][sampleRateIndex];
+    if (version === 2) sampleRate /= 2;
+    else if (version === 0) sampleRate /= 4;
+    if (!bitrate || !sampleRate) return 0;
+
+    var padding = (third >> 1) & 1;
+    if (layer === 3) return (Math.floor(12 * bitrate * 1000 / sampleRate) + padding) * 4;
+    if (layer === 1 && version !== 3) {
+      return Math.floor(72 * bitrate * 1000 / sampleRate) + padding;
+    }
+    return Math.floor(144 * bitrate * 1000 / sampleRate) + padding;
   }
 
   var start = 0;
@@ -712,12 +738,14 @@ function __gdIsValidMp3Bytes(value) {
       (bytes[8] << 7) | bytes[9];
     start = 10 + tagSize;
     if (start + 4 > bytes.length) return false;
-    return isMpegFrame(start);
+    var taggedFrameLength = mpegFrameLength(start);
+    return taggedFrameLength > 0 && start + taggedFrameLength <= bytes.length;
   }
 
   var limit = Math.min(bytes.length - 3, 65536);
   for (var offset = 0; offset < limit; offset++) {
-    if (isMpegFrame(offset)) return true;
+    var frameLength = mpegFrameLength(offset);
+    if (frameLength > 0 && offset + frameLength <= bytes.length) return true;
   }
   return false;
 }
