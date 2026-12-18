@@ -259,7 +259,7 @@ var method=(init&&init.method)||(input&&input.method)||"GET";
 function send(){return nativeFetch(input,init);}
 if(window.__gdIsNewgroundsAudioRequest&&window.__gdIsNewgroundsAudioRequest(target)){
   if((/^https?:\/\/[^/]*newgrounds\.com\/audio\/download\/\d+\/?(?:[?#]|$)/i).test(target)&&typeof window.__gdWispFetch==="function")
-    return window.__gdWispFetch(input,init,target);
+    return window.__gdNgHandleSongRequest(input,init,target);
   if(typeof window.__gdNgFetchWorkerMp3==="function")return window.__gdNgFetchWorkerMp3(target,init||{});
   return Promise.reject(new TypeError("Newgrounds audio resolver is not ready"));
 }
@@ -726,7 +726,7 @@ window.__gdNgSongNames = __gdNgSongNames;
 /* Direct browser-native fetch is the key transport fix. WISP stays intact for
    all unrelated traffic, but Newgrounds song MP3s no longer go through its
    broken TLS path. */
-window.__gdWispFetch = async function(input, init, target) {
+window.__gdNgHandleSongRequest = async function(input, init, target) {
   var raw = String(
     target ||
     (typeof input === 'string' ? input : (input && input.url)) ||
@@ -828,7 +828,15 @@ window.__gdWispFetch = async function(input, init, target) {
   }
 };
 
-console.log('[gd-ng-resolver] dedicated Newgrounds Worker song resolver v7 installed');
+/* Compatibility wrapper: normal API traffic keeps WISP and song-info capture.
+   The global Fetch hook calls the dedicated handler directly for song downloads. */
+window.__gdWispFetch = function(input, init, target) {
+  var raw = String(target || (typeof input === 'string' ? input : (input && input.url)) || '');
+  if (__gdNgSongId(raw)) return window.__gdNgHandleSongRequest(input, init, target);
+  return __gdNgWispWithSongCapture.apply(this, arguments);
+};
+
+console.log('[gd-ng-resolver] dedicated Newgrounds Worker song resolver v8 installed');
 })();
 
 </script>
