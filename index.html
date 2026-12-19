@@ -368,7 +368,7 @@ async function doFetch(input,init,target){
   var externalSignal=init.signal,lastErr=null;
   var deadline=Date.now()+35000,used=Object.create(null),attempts=0;
   // Try the full configured pool, not a hard-coded three-server subset.
-  var maxAttempts=WISP_POOL.length,maxRedirects=5;
+  var maxAttempts=Math.min(3,WISP_POOL.length),maxRedirects=5;
   if(externalSignal&&externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
   while(attempts<maxAttempts&&Date.now()<deadline){
     var idx=nextWispIndex(attempts>0,used);
