@@ -146,7 +146,7 @@ var clientPromises=new Array(WISP_POOL.length).fill(null);
 var clientFailures=new Array(WISP_POOL.length).fill(0);
 var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
 var currentWispIndex=0;
-function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
+function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashcontent.b-cdn.net'||h.endsWith('.geometrydashcontent.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
 function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
 function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
 async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b instanceof URLSearchParams)return b.toString();return b;}if(input&&typeof input!=='string'&&input.body){try{return await input.clone().arrayBuffer();}catch(e){}}return undefined;}
@@ -323,7 +323,7 @@ function __gdNgCleanMp3Url(raw) {
   try {
     var u = new URL(s);
     var host = u.hostname.toLowerCase();
-    if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') return null;
+    if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com' && host !== 'geometrydashcontent.b-cdn.net') return null;
     if (!/\.mp3$/i.test(u.pathname)) return null;
     return u.href;
   } catch (_) {
