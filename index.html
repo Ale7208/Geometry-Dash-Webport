@@ -555,8 +555,12 @@ function managedResponseBody(body,requestController,externalSignal,deadline,rele
       if(closed)return;
       closed=true;
       try{requestController.abort();}catch(e){}
-      try{await reader.cancel(reason);}catch(e){}
+      var cancellation;
+      try{cancellation=reader.cancel(reason);}catch(e){}
+      // Release the session lease even if an underlying stream's cancel hook
+      // is slow or never settles; the aborted request no longer owns the body.
       cleanup();
+      try{await cancellation;}catch(e){}
     }
   });
   return stream;
