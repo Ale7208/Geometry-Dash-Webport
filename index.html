@@ -280,6 +280,8 @@ var clientPromises=new Array(WISP_POOL.length).fill(null);
 var clientFailures=new Array(WISP_POOL.length).fill(0);
 var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
 var currentWispIndex=0;
+// Invalidates client initializations and cached sessions when the pool changes.
+var wispPoolGeneration=0;
 function eligible(url){try{var parsed=new URL(url,document.baseURI);if(parsed.protocol!=='https:'||parsed.username||parsed.password)return false;var h=parsed.hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
 function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
 function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
@@ -328,8 +330,8 @@ function nextWispIndex(skipCurrent,used){
   for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(!used[idx]&&clientCooldownUntil[idx]<=now)return idx;}
   return -1;
 }
-async function createClient(idx){
-  var url=WISP_POOL[idx],c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});
+async function createClient(idx,url){
+  var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});
   var initPromise=Promise.resolve().then(function(){return c.init();});
   try{
     await timeout(initPromise,8000,'libcurl/WISP initialization',
@@ -340,20 +342,37 @@ async function createClient(idx){
   }catch(e){disposeWispClient(c);throw e;}
 }
 async function getClient(idx){
+  var pool=WISP_POOL,cache=clientPromises,generation=wispPoolGeneration;
+  if(!pool[idx])throw new Error('Wisp server index is no longer available');
   if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');
-  currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;
-  var p=clientPromises[idx];
+  currentWispIndex=idx;WISP=pool[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;
+  var p=cache[idx];
   if(!p){
-    p=createClient(idx).then(function(c){
+    p=createClient(idx,pool[idx]).then(function(c){
+      // A pool replacement may happen while init() is still pending. Never
+      // publish a client created for an obsolete pool as the active client.
+      if(generation!==wispPoolGeneration||pool!==WISP_POOL||cache!==clientPromises){
+        disposeWispClient(c);
+        throw new DOMException('The Wisp pool changed during initialization','AbortError');
+      }
       window.__gdWispClient=c;window.__gdWispReady=true;
-      wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;
+      wispDiag('[gd-wisp] libcurl/WISP ready:',pool[idx]);return c;
     }).catch(function(e){
-      clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;
+      // Do not let an old promise clear or poison the replacement pool's cache.
+      if(generation===wispPoolGeneration&&pool===WISP_POOL&&cache===clientPromises){
+        cache[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);
+      }
+      throw e;
     });
-    clientPromises[idx]=p;
+    cache[idx]=p;
   }
-  var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);
-  return {client:c,index:idx,url:WISP_POOL[idx]};
+  var c=await p;
+  if(generation!==wispPoolGeneration||pool!==WISP_POOL||cache!==clientPromises){
+    disposeWispClient(c);
+    throw new DOMException('The Wisp pool changed during initialization','AbortError');
+  }
+  wispDiag('[gd-wisp] using endpoint:',pool[idx]);
+  return {client:c,index:idx,url:pool[idx]};
 }
 function stripSensitiveHeaders(headers){
   var blocked=/^(authorization|proxy-authorization|cookie|cookie2|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i;
@@ -379,11 +398,16 @@ async function doFetch(input,init,target){
     try{
       var remaining=deadline-Date.now();
       if(remaining<=0)break;
-      info=await timeout(getClient(idx),Math.min(9000,remaining),'WISP client acquisition',
+      var cacheAtAttempt=clientPromises;
+      var acquisition=getClient(idx);
+      var pendingAtAttempt=cacheAtAttempt[idx];
+      info=await timeout(acquisition,Math.min(9000,remaining),'WISP client acquisition',
         function(){
-          var pending=clientPromises[idx];
-          clientPromises[idx]=null;
-          if(pending)pending.then(disposeWispClient,function(){});
+          // Never clear a cache entry belonging to a newer pool generation.
+          if(cacheAtAttempt===clientPromises&&cacheAtAttempt[idx]===pendingAtAttempt){
+            cacheAtAttempt[idx]=null;
+          }
+          if(pendingAtAttempt)pendingAtAttempt.then(disposeWispClient,function(){});
         });
       c=info.client;
       if(externalSignal){
@@ -498,6 +522,13 @@ window.__gdSetWispPool=function(nextPool){
   // Close every already-created client. Pending initializations are also
   // observed so a client that finishes after this replacement is closed.
   var oldPromises=clientPromises.slice();
+  var oldClient=window.__gdWispClient;
+  // Invalidate in-flight getClient() calls before replacing any shared arrays.
+  wispPoolGeneration++;
+  if(oldClient){
+    disposeWispClient(oldClient);
+    window.__gdWispClient=null;
+  }
   oldPromises.forEach(function(pending){
     if(!pending)return;
     Promise.resolve(pending).then(function(info){
