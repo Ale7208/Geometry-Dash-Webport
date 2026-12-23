@@ -237,25 +237,30 @@ var WISP_POOL=[
 // Preserve the complete shipped Wisp list as the default recovery pool.
 // User edits are saved in localStorage and restored on subsequent page loads.
 function validWispUrl(value){
-  try {
+  try{
     var u=new URL(String(value||'').trim());
-    return u.protocol==='wss:'&&!!u.hostname;
-  } catch(e) { return false; }
+    return u.protocol==='wss:'&&!!u.hostname&&!u.search&&!u.hash;
+  }catch(e){return false;}
 }
 function normalizeWispPool(list){
   if(!Array.isArray(list))throw new Error('Wisp list must be an array.');
   var out=[],seen=Object.create(null);
   list.forEach(function(value){
-    var url=String(value||'').trim();
-    if(!validWispUrl(url))throw new Error('Invalid Wisp address: '+url);
+    var raw=String(value||'').trim();
+    if(!validWispUrl(raw))throw new Error('Invalid Wisp address: '+raw);
+    var parsed=new URL(raw);
+    // libcurl-transport requires the Wisp URL to end in a slash. Normalize
+    // legacy entries rather than allowing a single malformed URL to break init.
+    if(!parsed.pathname.endsWith('/'))parsed.pathname+='/';
+    var url=parsed.href;
     if(!seen[url]){seen[url]=true;out.push(url);}
   });
   if(!out.length)throw new Error('Keep at least one Wisp server.');
   return out;
 }
-// Keep the shipped extended list as the recovery copy. User edits are stored
-// separately so clearing site data or losing an empty/corrupt value restores it.
-var WISP_DEFAULT_POOL=WISP_POOL.slice();
+// Normalize the shipped defaults too: older versions included endpoints
+// without the trailing slash required by libcurl-transport.
+var WISP_DEFAULT_POOL=normalizeWispPool(WISP_POOL);
 var WISP_STORAGE_KEY='gdWispPool';
 try {
   var savedWispPool=localStorage.getItem(WISP_STORAGE_KEY);
@@ -577,7 +582,7 @@ async function doFetch(input,init,target){
     try{
       var remaining=deadline-Date.now();
       if(remaining<=0)break;
-      lease=await timeout(getClient(index),Math.min(15000,remaining),'WISP client acquisition');
+      lease=await getClient(index);
       var client=lease.client;
       if(externalSignal){
         abortListener=function(){
