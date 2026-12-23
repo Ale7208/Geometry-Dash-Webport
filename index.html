@@ -276,30 +276,97 @@ try {
   try { localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(WISP_POOL)); } catch(ignore) {}
 }
 var WISP=WISP_POOL[0];
-var clientPromises=new Array(WISP_POOL.length).fill(null);
 var clientFailures=new Array(WISP_POOL.length).fill(0);
 var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
 var currentWispIndex=0;
-// Invalidates client initializations and cached sessions when the pool changes.
 var wispPoolGeneration=0;
-function eligible(url){try{var parsed=new URL(url,document.baseURI);if(parsed.protocol!=='https:'||parsed.username||parsed.password)return false;var h=parsed.hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
-function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
-function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
-async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b instanceof URLSearchParams)return b.toString();return b;}if(input&&typeof input!=='string'&&input.body){try{return await input.clone().arrayBuffer();}catch(e){}}return undefined;}
-function disposeWispClient(c){
-  if(!c)return;
-  // libcurl-transport exposes its libcurl.js HTTPSession as `client.session`.
-  // HTTPSession.close() is the documented cleanup API. LibcurlClient itself
-  // does not expose dispose()/close().
-  var session=c.session;
-  if(session){
-    c.session=null;
-    try{
-      if(typeof session.close==='function')session.close();
-      else wispDiag('[gd-wisp] HTTPSession.close() is unavailable; cleanup cannot be guaranteed.');
-    }catch(e){wispDiag('[gd-wisp] HTTPSession.close() failed:',e);}
+
+// libcurl.js stores its Wisp WebSocket URL on the shared module, not on an
+// HTTPSession. Keep exactly one initialized LibcurlClient and switch endpoints
+// only after every request using the current session has released its lease.
+var activeWispClient=null;
+var activeWispIndex=-1;
+var activeWispGeneration=-1;
+var activeWispRequests=0;
+var activeWispDrain=null;
+var wispManagerQueue=Promise.resolve();
+
+function withWispManagerLock(task){
+  var result=wispManagerQueue.then(task,task);
+  wispManagerQueue=result.then(function(){},function(){});
+  return result;
+}
+function waitForWispDrain(){
+  if(activeWispRequests===0)return Promise.resolve();
+  if(!activeWispDrain){
+    var resolveDrain;
+    var promise=new Promise(function(resolve){resolveDrain=resolve;});
+    activeWispDrain={promise:promise,resolve:resolveDrain};
   }
-  c.ready=false;
+  return activeWispDrain.promise;
+}
+function disposeWispClient(client){
+  if(!client)return Promise.resolve();
+  var session=client.session;
+  client.session=null;
+  client.ready=false;
+  if(!session||typeof session.close!=='function')return Promise.resolve();
+  try{return Promise.resolve(session.close()).catch(function(error){wispDiag('[gd-wisp] HTTPSession.close() failed:',error);});}
+  catch(error){wispDiag('[gd-wisp] HTTPSession.close() failed:',error);return Promise.resolve();}
+}
+function releaseWispLease(lease){
+  if(!lease||lease.released)return;
+  lease.released=true;
+  if(lease.client!==activeWispClient)return;
+  activeWispRequests=Math.max(0,activeWispRequests-1);
+  if(activeWispRequests===0&&activeWispDrain){
+    var drain=activeWispDrain;
+    activeWispDrain=null;
+    drain.resolve();
+  }
+}
+function eligible(url){
+  try{
+    var parsed=new URL(url,document.baseURI);
+    if(parsed.protocol!=='https:'||parsed.username||parsed.password)return false;
+    var h=parsed.hostname.toLowerCase();
+    return h==='boomlings.com'||h.endsWith('.boomlings.com')||
+      h==='robtopgames.org'||h.endsWith('.robtopgames.org')||
+      h==='ngfiles.com'||h.endsWith('.ngfiles.com')||
+      h==='newgrounds.com'||h.endsWith('.newgrounds.com')||
+      h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||
+      h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||
+      h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||
+      h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||
+      h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');
+  }catch(e){return false;}
+}
+function headersObject(h){
+  var o={};
+  if(!h)return o;
+  try{
+    if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});
+    else for(var k in h)if(Object.prototype.hasOwnProperty.call(h,k))o[k]=h[k];
+  }catch(e){}
+  return o;
+}
+function headerObj(h){
+  var o=headersObject(h);
+  if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';
+  if(!o['Accept']&&!o['accept'])o['Accept']='*/*';
+  return o;
+}
+async function bodyOf(input,init,m){
+  if(m==='GET'||m==='HEAD')return undefined;
+  if(init&&Object.prototype.hasOwnProperty.call(init,'body')){
+    var b=init.body;
+    if(b instanceof URLSearchParams)return b.toString();
+    return b;
+  }
+  if(input&&typeof input!=='string'&&input.body){
+    try{return await input.clone().arrayBuffer();}catch(e){}
+  }
+  return undefined;
 }
 function timeout(p,ms,label,onTimeout,onLate){
   var timer,expired=false,settled=false;
@@ -309,7 +376,7 @@ function timeout(p,ms,label,onTimeout,onLate){
       expired=true;settled=true;
       try{if(typeof onTimeout==='function')onTimeout();}catch(e){}
       reject(new TypeError(label+' timed out'));
-    },ms);
+    },Math.max(1,ms));
     Promise.resolve(p).then(function(value){
       if(expired){try{if(typeof onLate==='function')onLate(value);}catch(e){}return;}
       if(settled)return;
@@ -320,178 +387,299 @@ function timeout(p,ms,label,onTimeout,onLate){
     });
   });
 }
-function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
-function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
+function rawPairs(resp){
+  var a=[];
+  try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}
+  return a;
+}
+function respHeaders(resp){
+  var h=new Headers(),a=rawPairs(resp);
+  for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}
+  return h;
+}
 function wispDebug(){return /[?&]debug(?:=|&|$)/i.test(location.search);}
-function wispDiag(){if(!wispDebug())return false;try{console.info.apply(console,arguments);}catch(e){}return true;}
-function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;if(wispDebug())wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
+function wispDiag(){
+  if(!wispDebug())return false;
+  try{console.info.apply(console,arguments);}catch(e){}
+  return true;
+}
+function markBad(idx,ms,why){
+  if(idx<0||idx>=clientCooldownUntil.length)return;
+  clientCooldownUntil[idx]=Date.now()+ms;
+  clientFailures[idx]++;
+  wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);
+}
 function nextWispIndex(skipCurrent,used){
-  var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;
-  for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(!used[idx]&&clientCooldownUntil[idx]<=now)return idx;}
+  var now=Date.now();
+  var start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;
+  for(var n=0;n<WISP_POOL.length;n++){
+    var idx=(start+n)%WISP_POOL.length;
+    if((!used||!used[idx])&&clientCooldownUntil[idx]<=now)return idx;
+  }
   return -1;
 }
-async function createClient(idx,url){
-  var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});
-  var initPromise=Promise.resolve().then(function(){return c.init();});
-  try{
-    await timeout(initPromise,8000,'libcurl/WISP initialization',
-      function(){disposeWispClient(c);},
-      function(){disposeWispClient(c);});
-    if(!c.ready)throw new Error('libcurl/WISP transport is not ready');
-    return c;
-  }catch(e){disposeWispClient(c);throw e;}
-}
 async function getClient(idx){
-  var pool=WISP_POOL,cache=clientPromises,generation=wispPoolGeneration;
-  if(!pool[idx])throw new Error('Wisp server index is no longer available');
-  if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');
-  currentWispIndex=idx;WISP=pool[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;
-  var p=cache[idx];
-  if(!p){
-    p=createClient(idx,pool[idx]).then(function(c){
-      // A pool replacement may happen while init() is still pending. Never
-      // publish a client created for an obsolete pool as the active client.
-      if(generation!==wispPoolGeneration||pool!==WISP_POOL||cache!==clientPromises){
-        disposeWispClient(c);
-        throw new DOMException('The Wisp pool changed during initialization','AbortError');
+  return withWispManagerLock(async function(){
+    var generation=wispPoolGeneration;
+    var pool=WISP_POOL;
+    if(!pool[idx])throw new Error('Wisp server index is no longer available');
+    if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function'){
+      throw new Error('LibcurlTransport.LibcurlClient unavailable');
+    }
+
+    // A different endpoint cannot be installed while requests still use the
+    // current global libcurl WebSocket configuration/session.
+    if(activeWispRequests>0&&(activeWispIndex!==idx||activeWispGeneration!==generation)){
+      await waitForWispDrain();
+    }
+    if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+      throw new DOMException('The Wisp pool changed while waiting for the transport','AbortError');
+    }
+
+    if(activeWispClient&&activeWispIndex===idx&&activeWispGeneration===generation&&activeWispClient.ready){
+      activeWispRequests++;
+      currentWispIndex=idx;WISP=pool[idx];
+      window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;
+      return {client:activeWispClient,index:idx,url:WISP,generation:generation,released:false};
+    }
+
+    if(activeWispRequests>0)await waitForWispDrain();
+    if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+      throw new DOMException('The Wisp pool changed before transport initialization','AbortError');
+    }
+
+    if(activeWispClient){
+      var previous=activeWispClient;
+      activeWispClient=null;activeWispIndex=-1;activeWispGeneration=-1;
+      await disposeWispClient(previous);
+    }
+
+    var url=pool[idx];
+    var client=new window.LibcurlTransport.LibcurlClient({wisp:url,transport:'wisp'});
+    try{
+      // Do not race this global mutation against another initialization. The
+      // package's init() calls libcurl.set_websocket(url) before creating its
+      // HTTPSession; an artificial timeout cannot cancel that global side effect.
+      await client.init();
+      if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+        await disposeWispClient(client);
+        throw new DOMException('The Wisp pool changed during transport initialization','AbortError');
       }
-      window.__gdWispClient=c;window.__gdWispReady=true;
-      wispDiag('[gd-wisp] libcurl/WISP ready:',pool[idx]);return c;
-    }).catch(function(e){
-      // Do not let an old promise clear or poison the replacement pool's cache.
-      if(generation===wispPoolGeneration&&pool===WISP_POOL&&cache===clientPromises){
-        cache[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);
-      }
-      throw e;
-    });
-    cache[idx]=p;
-  }
-  var c=await p;
-  if(generation!==wispPoolGeneration||pool!==WISP_POOL||cache!==clientPromises){
-    disposeWispClient(c);
-    throw new DOMException('The Wisp pool changed during initialization','AbortError');
-  }
-  wispDiag('[gd-wisp] using endpoint:',pool[idx]);
-  return {client:c,index:idx,url:pool[idx]};
+      if(!client.ready||!client.session)throw new Error('libcurl/WISP transport did not create a ready HTTPSession');
+    }catch(error){
+      await disposeWispClient(client);
+      throw error;
+    }
+
+    activeWispClient=client;
+    activeWispIndex=idx;
+    activeWispGeneration=generation;
+    activeWispRequests++;
+    currentWispIndex=idx;WISP=url;
+    window.__gdWispClient=client;
+    window.__gdWispReady=true;
+    window.__gdWispWispURL=url;window.__gdWispURL=url;
+    wispDiag('[gd-wisp] initialized shared libcurl/WISP session:',url);
+    return {client:client,index:idx,url:url,generation:generation,released:false};
+  });
 }
 function stripSensitiveHeaders(headers){
   var blocked=/^(authorization|proxy-authorization|cookie|cookie2|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i;
   Object.keys(headers).forEach(function(name){if(blocked.test(name))delete headers[name];});
 }
+function managedResponseBody(body,requestController,externalSignal,deadline,release){
+  if(!body){release();return null;}
+  var reader=body.getReader();
+  var streamController=null,closed=false,cleaned=false,timer=null;
+  function cleanup(){
+    if(cleaned)return;
+    cleaned=true;
+    if(timer!==null)clearTimeout(timer);
+    if(externalSignal)try{externalSignal.removeEventListener('abort',onExternalAbort);}catch(e){}
+    try{reader.releaseLock();}catch(e){}
+    release();
+  }
+  function fail(reason){
+    if(closed)return;
+    closed=true;
+    try{requestController.abort();}catch(e){}
+    if(streamController)try{streamController.error(reason);}catch(e){}
+    Promise.resolve().then(function(){return reader.cancel(reason);}).catch(function(){}).then(cleanup);
+  }
+  function onExternalAbort(){
+    fail(new DOMException('The operation was aborted','AbortError'));
+  }
+  var stream=new ReadableStream({
+    start:function(controller){
+      streamController=controller;
+      var remaining=deadline-Date.now();
+      if(remaining<=0){fail(new TypeError('WISP response body deadline exceeded'));return;}
+      timer=setTimeout(function(){
+        fail(new TypeError('WISP response body timed out'));
+      },remaining);
+      if(externalSignal){
+        externalSignal.addEventListener('abort',onExternalAbort,{once:true});
+        if(externalSignal.aborted)onExternalAbort();
+      }
+    },
+    pull:async function(controller){
+      if(closed)return;
+      try{
+        var result=await reader.read();
+        if(closed)return;
+        if(result.done){
+          closed=true;
+          controller.close();
+          cleanup();
+          return;
+        }
+        controller.enqueue(result.value);
+      }catch(error){
+        if(closed)return;
+        closed=true;
+        cleanup();
+        controller.error(error);
+      }
+    },
+    cancel:async function(reason){
+      if(closed)return;
+      closed=true;
+      try{requestController.abort();}catch(e){}
+      try{await reader.cancel(reason);}catch(e){}
+      cleanup();
+    }
+  });
+  return stream;
+}
 async function doFetch(input,init,target){
   init=init||{};
-  var m=String(init.method||(input&&input.method)||'GET').toUpperCase();
-  var u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI);
-  if(u.protocol!=='https:'||!eligible(u.href))throw new TypeError('WISP requires an approved HTTPS destination');
-  var b=await bodyOf(input,init,m);
-  var h=headerObj(init.headers!=null?init.headers:(input&&input.headers));
-  var externalSignal=init.signal,lastErr=null;
-  var deadline=Date.now()+35000,used=Object.create(null),attempts=0;
-  // Try the full configured pool, not a hard-coded three-server subset.
+  var method=String(init.method||(input&&input.method)||'GET').toUpperCase();
+  var url=new URL(target||((typeof input==='string')?input:input.url),document.baseURI);
+  if(url.protocol!=='https:'||!eligible(url.href))throw new TypeError('WISP requires an approved HTTPS destination');
+  var body=await bodyOf(input,init,method);
+  var headers=headerObj(init.headers!=null?init.headers:(input&&input.headers));
+  var externalSignal=init.signal;
+  var deadline=Date.now()+35000;
+  var used=Object.create(null),attempts=0,lastError=null;
   var maxAttempts=Math.min(3,WISP_POOL.length),maxRedirects=5;
-  if(externalSignal&&externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
+
+  if(externalSignal&&externalSignal.aborted){
+    throw new DOMException('The operation was aborted','AbortError');
+  }
+
   while(attempts<maxAttempts&&Date.now()<deadline){
-    var idx=nextWispIndex(attempts>0,used);
-    if(idx<0)break;
-    used[idx]=true;attempts++;
-    var info=null,requestController=null,abortListener=null,c=null;
+    var index=nextWispIndex(attempts>0,used);
+    if(index<0)break;
+    used[index]=true;attempts++;
+
+    var lease=null,requestController=null,abortListener=null;
+    var responseOwnsLease=false,attemptMarkedBad=false;
     try{
       var remaining=deadline-Date.now();
       if(remaining<=0)break;
-      var cacheAtAttempt=clientPromises;
-      var acquisition=getClient(idx);
-      var pendingAtAttempt=cacheAtAttempt[idx];
-      info=await timeout(acquisition,Math.min(9000,remaining),'WISP client acquisition',
-        function(){
-          // Never clear a cache entry belonging to a newer pool generation.
-          if(cacheAtAttempt===clientPromises&&cacheAtAttempt[idx]===pendingAtAttempt){
-            cacheAtAttempt[idx]=null;
-          }
-          if(pendingAtAttempt)pendingAtAttempt.then(disposeWispClient,function(){});
-        });
-      c=info.client;
+      lease=await timeout(getClient(index),Math.min(15000,remaining),'WISP client acquisition');
+      var client=lease.client;
       if(externalSignal){
-        // Exactly one listener per Wisp attempt. It targets the active request
-        // controller, including each manually-followed redirect.
         abortListener=function(){
-          try{if(requestController)requestController.abort();}catch(e){}
-          disposeWispClient(c);
-          clientPromises[idx]=null;
+          if(requestController)try{requestController.abort();}catch(e){}
         };
         externalSignal.addEventListener('abort',abortListener,{once:true});
-        if(externalSignal.aborted){
-          abortListener();
-          throw new DOMException('The operation was aborted','AbortError');
-        }
+        if(externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
       }
+
       var redirects=0;
       while(true){
         remaining=deadline-Date.now();
         if(remaining<=0)throw new TypeError('WISP request deadline exceeded');
-        if(externalSignal&&externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
-        requestController=new AbortController();
-        var requestPromise=c.session.fetch(u.href,{
-          method:m,headers:h,body:b,redirect:'manual',signal:requestController.signal
-        });
-        var response;
-        try{
-          response=await timeout(requestPromise,Math.min(12000,remaining),'WISP request',
-            function(){
-              try{requestController.abort();}catch(e){}
-              disposeWispClient(c);
-              clientPromises[idx]=null;
-            },
-            function(lateResponse){
-              try{if(lateResponse&&lateResponse.body&&lateResponse.body.cancel)lateResponse.body.cancel();}catch(e){}
-            });
-        }finally{
-          requestController=null;
+        if(externalSignal&&externalSignal.aborted){
+          throw new DOMException('The operation was aborted','AbortError');
         }
-        if(externalSignal&&externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
-        var pairs=rawPairs(response),status=Number(response.status)||0,locationHeader=null;
-        pairs.forEach(function(pair){if(String(pair[0]).toLowerCase()==='location')locationHeader=pair[1];});
+
+        requestController=new AbortController();
+        var activeController=requestController;
+        var requestPromise=client.session.fetch(url.href,{
+          method:method,headers:headers,body:body,redirect:'manual',signal:activeController.signal
+        });
+        var response=await timeout(
+          requestPromise,
+          Math.min(12000,remaining),
+          'WISP request',
+          function(){try{activeController.abort();}catch(e){}},
+          function(lateResponse){
+            if(lateResponse&&lateResponse.body&&lateResponse.body.cancel){
+              try{lateResponse.body.cancel();}catch(e){}
+            }
+          }
+        );
+        if(externalSignal&&externalSignal.aborted){
+          try{if(response.body)response.body.cancel();}catch(e){}
+          throw new DOMException('The operation was aborted','AbortError');
+        }
+
+        var status=Number(response.status)||0;
+        var locationHeader=null;
+        rawPairs(response).forEach(function(pair){
+          if(String(pair[0]).toLowerCase()==='location')locationHeader=pair[1];
+        });
+
         if(status>=300&&status<400&&locationHeader){
           if(redirects>=maxRedirects)throw new TypeError('WISP redirect limit exceeded');
-          var nextUrl=new URL(locationHeader,u);
+          var nextUrl=new URL(locationHeader,url);
           if(nextUrl.protocol!=='https:'||nextUrl.username||nextUrl.password||!eligible(nextUrl.href)){
             throw new TypeError('WISP redirect destination is not allowed: '+nextUrl.origin);
           }
-          if(nextUrl.origin!==u.origin&&(status===307||status===308)&&b!==undefined){
+          if(nextUrl.origin!==url.origin&&(status===307||status===308)&&body!==undefined){
             throw new TypeError('Cross-origin body-preserving WISP redirects are not allowed');
           }
-          if(nextUrl.origin!==u.origin)stripSensitiveHeaders(h);
-          if(status===303||(status===301||status===302)&&m==='POST'){
-            m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];
+          if(nextUrl.origin!==url.origin)stripSensitiveHeaders(headers);
+          if(status===303||((status===301||status===302)&&method==='POST')){
+            method='GET';body=undefined;
+            delete headers['Content-Type'];delete headers['content-type'];
           }
-          try{if(response.body&&response.body.cancel)response.body.cancel();}catch(e){}
-          u=nextUrl;redirects++;continue;
+          try{if(response.body)await response.body.cancel();}catch(e){}
+          requestController=null;
+          url=nextUrl;redirects++;
+          continue;
         }
+
         if(status===408||status===500||status===502||status===503||status===504||status===403||status===429){
-          var wait=status===403?180000:(status===429?90000:15000);
-          markBad(idx,wait,'upstream HTTP '+status);
-          try{if(response.body&&response.body.cancel)response.body.cancel();}catch(e){}
+          var cooldown=status===403?180000:(status===429?90000:15000);
+          markBad(index,cooldown,'upstream HTTP '+status);
+          attemptMarkedBad=true;
+          try{if(response.body)await response.body.cancel();}catch(e){}
           throw new TypeError('WISP upstream returned retryable HTTP '+status);
         }
-        return new Response(status===204||status===304||m==='HEAD'?null:response.body,{
-          status:status,statusText:response.statusText||'',headers:respHeaders(response)
+
+        var bodyStream=managedResponseBody(
+          status===204||status===304||method==='HEAD'?null:response.body,
+          activeController,
+          externalSignal,
+          deadline,
+          function(){releaseWispLease(lease);}
+        );
+        responseOwnsLease=true;
+        requestController=null;
+        return new Response(bodyStream,{
+          status:status,
+          statusText:response.statusText||'',
+          headers:respHeaders(response)
         });
       }
-    }catch(e){
-      if((e&&e.name==='AbortError')||(externalSignal&&externalSignal.aborted)){
-        if(c&&clientPromises[idx]===null)disposeWispClient(c);
-        throw (e&&e.name==='AbortError'?e:new DOMException('The operation was aborted','AbortError'));
+    }catch(error){
+      if((error&&error.name==='AbortError')||(externalSignal&&externalSignal.aborted)){
+        throw (error&&error.name==='AbortError'?error:new DOMException('The operation was aborted','AbortError'));
       }
-      lastErr=e;markBad(idx,30000,e);
-      if(c&&clientPromises[idx]===null)disposeWispClient(c);
+      lastError=error;
+      if(!attemptMarkedBad)markBad(index,30000,error);
     }finally{
       if(externalSignal&&abortListener){
         try{externalSignal.removeEventListener('abort',abortListener);}catch(e){}
       }
-      abortListener=null;
+      if(!responseOwnsLease&&lease)releaseWispLease(lease);
       requestController=null;
     }
   }
-  throw lastErr||new TypeError('WISP request deadline exceeded or server attempt limit reached');
+  throw lastError||new TypeError('WISP request deadline exceeded or no healthy Wisp server is available');
 }
 var nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send,nativeSet=XMLHttpRequest.prototype.setRequestHeader,nativeGet=XMLHttpRequest.prototype.getResponseHeader,nativeAll=XMLHttpRequest.prototype.getAllResponseHeaders,nativeAbort=XMLHttpRequest.prototype.abort;
 function ev(x,t){try{x.dispatchEvent(new Event(t));}catch(e){}}
@@ -504,45 +692,25 @@ function wopen(m,url,async,user,password){if(async===false||typeof url!=='string
 function wsend(b){var s=this.__gdWispXhrState;if(!s)return nativeSend.apply(this,arguments);s.sent=true;if(b instanceof URLSearchParams){b=b.toString();if(!s.h.some(function(p){return p[0].toLowerCase()==='content-type';}))s.h.push(['Content-Type','application/x-www-form-urlencoded;charset=UTF-8']);}ev(this,'loadstart');finish(this,s,b);}
 window.__gdWispEligible=eligible;
 window.__gdWispFetch=doFetch;
-window.__gdWispInit=getClient;
+window.__gdWispInit=async function(forceNext){var idx=nextWispIndex(!!forceNext);if(idx<0)throw new Error('all Wisp endpoints are cooling down');var lease=await getClient(idx);var result={client:lease.client,index:lease.index,url:lease.url};releaseWispLease(lease);return result;};
 window.__gdWispWispURL=WISP;
 window.__gdWispOpen=wopen;
 window.__gdWispSend=wsend;
 window.__gdWispPool=WISP_POOL.slice();
 window.__gdSetWispPool=function(nextPool){
   var normalized=normalizeWispPool(nextPool);
-  // Persist before changing the active pool. If storage is unavailable or
-  // quota is exceeded, keep the current pool and report failure to the UI.
-  try {
+  try{
     localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(normalized));
-  } catch(storageError) {
+  }catch(storageError){
     console.warn('[gd-wisp] Could not save Wisp list:',storageError);
     throw new Error('Could not save Wisp settings on this device. Check browser storage and try again.');
   }
-  // Close every already-created client. Pending initializations are also
-  // observed so a client that finishes after this replacement is closed.
-  var oldPromises=clientPromises.slice();
-  var oldClient=window.__gdWispClient;
-  // Invalidate in-flight getClient() calls before replacing any shared arrays.
+
+  // Invalidate queued initializations immediately. Existing requests keep their
+  // leased session until their response streams finish or are cancelled.
   wispPoolGeneration++;
-  if(oldClient){
-    disposeWispClient(oldClient);
-    window.__gdWispClient=null;
-  }
-  oldPromises.forEach(function(pending){
-    if(!pending)return;
-    Promise.resolve(pending).then(function(info){
-      var oldClient=info&&info.client?info.client:info;
-      disposeWispClient(oldClient);
-      if(window.__gdWispClient===oldClient){
-        window.__gdWispClient=null;
-        window.__gdWispReady=false;
-      }
-    },function(){});
-  });
   WISP_POOL=normalized;
   WISP=WISP_POOL[0];
-  clientPromises=new Array(WISP_POOL.length).fill(null);
   clientFailures=new Array(WISP_POOL.length).fill(0);
   clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
   currentWispIndex=0;
@@ -550,6 +718,18 @@ window.__gdSetWispPool=function(nextPool){
   window.__gdWispWispURL=WISP;
   window.__gdWispURL=WISP;
   window.__gdWispReady=false;
+
+  if(activeWispRequests===0&&activeWispClient){
+    var staleClient=activeWispClient;
+    activeWispClient=null;
+    activeWispIndex=-1;
+    activeWispGeneration=-1;
+    window.__gdWispClient=null;
+    disposeWispClient(staleClient);
+  }else if(activeWispClient){
+    // The current session is deliberately retained until its last lease ends.
+    activeWispGeneration=-1;
+  }
   return WISP_POOL.slice();
 };
 XMLHttpRequest.prototype.open=wopen;
