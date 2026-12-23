@@ -239,7 +239,7 @@ var WISP_POOL=[
 function validWispUrl(value){
   try{
     var u=new URL(String(value||'').trim());
-    return u.protocol==='wss:'&&!!u.hostname&&!u.search&&!u.hash;
+    return u.protocol==='wss:'&&!!u.hostname&&!u.username&&!u.password&&!u.search&&!u.hash;
   }catch(e){return false;}
 }
 function normalizeWispPool(list){
@@ -662,13 +662,20 @@ async function doFetch(input,init,target){
           deadline,
           function(){releaseWispLease(lease);}
         );
+        var finalResponse;
+        try{
+          finalResponse=new Response(bodyStream,{
+            status:status,
+            statusText:response.statusText||'',
+            headers:respHeaders(response)
+          });
+        }catch(responseError){
+          if(bodyStream)try{await bodyStream.cancel(responseError);}catch(e){}
+          throw responseError;
+        }
         responseOwnsLease=true;
         requestController=null;
-        return new Response(bodyStream,{
-          status:status,
-          statusText:response.statusText||'',
-          headers:respHeaders(response)
-        });
+        return finalResponse;
       }
     }catch(error){
       if((error&&error.name==='AbortError')||(externalSignal&&externalSignal.aborted)){
