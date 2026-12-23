@@ -1084,7 +1084,7 @@ ensureTimer();
   }
   function focusMenuButton(index) {
     if (!menu) return;
-    var buttons = menu.querySelectorAll('button:not(:disabled)');
+    var buttons = Array.prototype.filter.call(menu.querySelectorAll('button:not(:disabled)'),function(button){return !button.closest('[hidden]');});
     if (!buttons.length) return;
     var current = Array.prototype.indexOf.call(buttons, document.activeElement);
     if (index !== undefined)
@@ -1146,7 +1146,7 @@ ensureTimer();
         var current = Array.prototype.indexOf.call(buttons, document.activeElement);
         focusMenuButton(current + 1);
       } else if (event.code === 'ArrowUp' || event.code === 'ArrowLeft') {
-        var previousButtons = menu.querySelectorAll('button:not(:disabled)');
+        var previousButtons = Array.prototype.filter.call(menu.querySelectorAll('button:not(:disabled)'),function(button){return !button.closest('[hidden]');});
         var previous = Array.prototype.indexOf.call(previousButtons, document.activeElement);
         focusMenuButton(previous < 0 ? previousButtons.length - 1 : previous - 1);
       } else if ((event.code === 'Enter' || event.code === 'Space') &&
@@ -1691,14 +1691,14 @@ ensureTimer();
     networkView.innerHTML='<div class="gdMenuButtons"><button type="button" data-action="network-back">Back to Tools</button><button type="button" data-action="network-clear">Clear log</button></div><div id="gdNetworkSummary" style="margin:.7em 0;color:#aaa">Waiting for WISP diagnostics…</div><pre id="gdNetworkLog" style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:.65em;background:#101014;border:1px solid #333;border-radius:.4em;color:#ddd;font:inherit"></pre>';
     menu.appendChild(networkView);
     var toolsView=menu.querySelector('.gdMenuButtons');
-    function renderNetworkLog(){var entries=window.__gdWispDiagnostics||[];var log=document.getElementById('gdNetworkLog');var summary=document.getElementById('gdNetworkSummary');if(!log||!summary)return;summary.textContent=entries.length+' recorded WISP events'+(window.__gdWispReady?' · transport ready':' · transport not ready');log.textContent=entries.length?entries.slice().reverse().map(function(entry){var time=new Date(entry.time).toLocaleTimeString();return '['+time+'] ['+String(entry.type).toUpperCase()+'] '+entry.message+(entry.details?'\\n'+entry.details:'');}).join('\\n\\n'):'No WISP errors or connection events recorded yet.';}
+    function renderNetworkLog(){var entries=window.__gdWispDiagnostics||[];var log=document.getElementById('gdNetworkLog');var summary=document.getElementById('gdNetworkSummary');if(!log||!summary)return;summary.textContent=entries.length+' recorded WISP events'+(window.__gdWispReady?' · transport ready':' · transport not ready');log.textContent=entries.length?entries.slice().reverse().map(function(entry){var time=new Date(entry.time).toLocaleTimeString();return '['+time+'] ['+String(entry.type).toUpperCase()+'] '+entry.message+(entry.details?'\n'+entry.details:'');}).join('\n\n'):'No WISP errors or connection events recorded yet.';}
     window.addEventListener('gd-wisp-diagnostic',renderNetworkLog);
     menu.addEventListener('click', function (event) {
       var button = event.target.closest('button[data-action]');
       if (!button || busy) return;
       var action = button.getAttribute('data-action');
-      if(action==='network'){toolsView.hidden=true;networkView.hidden=false;title.textContent='Network';renderNetworkLog();return;}
-      if(action==='network-back'){networkView.hidden=true;toolsView.hidden=false;title.textContent='Tools Menu';return;}
+      if(action==='network'){toolsView.hidden=true;networkView.hidden=false;title.textContent='Network';renderNetworkLog();focusMenuButton(0);return;}
+      if(action==='network-back'){networkView.hidden=true;toolsView.hidden=false;title.textContent='Tools Menu';focusMenuButton(Array.prototype.indexOf.call(toolsView.querySelectorAll('button:not(:disabled)'),toolsView.querySelector('button[data-action="network"]')));return;}
       if(action==='network-clear'){if(Array.isArray(window.__gdWispDiagnostics))window.__gdWispDiagnostics.length=0;renderNetworkLog();return;}
       if (action === 'export') {
         setBusy(true);
