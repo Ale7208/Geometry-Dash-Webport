@@ -509,7 +509,12 @@ function managedResponseBody(body,requestController,externalSignal,deadline,rele
     closed=true;
     try{requestController.abort();}catch(e){}
     if(streamController)try{streamController.error(reason);}catch(e){}
-    Promise.resolve().then(function(){return reader.cancel(reason);}).catch(function(){}).then(cleanup);
+    // Abort first, then release the lease immediately. The session manager may
+    // now safely close this session once any other request leases have drained.
+    var cancellation;
+    try{cancellation=reader.cancel(reason);}catch(e){}
+    cleanup();
+    Promise.resolve(cancellation).catch(function(){});
   }
   function onExternalAbort(){
     fail(new DOMException('The operation was aborted','AbortError'));
