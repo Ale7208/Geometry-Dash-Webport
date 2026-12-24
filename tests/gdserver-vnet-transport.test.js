@@ -1,0 +1,79 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { webcrypto } = require('node:crypto');
+
+const html = fs.readFileSync('index.html', 'utf8');
+const match = html.match(/<script id="gd-vnet-relay-transport">([\\s\\S]*?)<\\/script>/);
+assert.ok(match, 'inline gdserver transport script must exist');
+
+function loadTransport(fetchImpl) {
+  const window = { fetch: fetchImpl };
+  const context = {
+    window,
+    EventTarget,
+    Event,
+    MessageEvent,
+    CloseEvent: globalThis.CloseEvent,
+    Blob,
+    URL,
+    ArrayBuffer,
+    Uint8Array,
+    TextEncoder,
+    AbortController,
+    DOMException,
+    Response,
+    crypto: webcrypto,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Date,
+    Math
+  };
+  vm.runInNewContext(match[1], context, { filename: 'gd-vnet-relay-transport.js' });
+  return window.GDRelayWebSocket;
+}
+
+test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async () => {
+  const calls = [];
+  const Transport = loadTransport(async (url, init) => {
+    calls.push({ url, init });
+    if (calls.length === 1) return new Response(Uint8Array.of(9, 8, 7), { status: 200 });
+    return new Response(new Uint8Array(0), { status: 200 });
+  });
+  const socket = new Transport('wss://gdserver.chedar.dev/ws/www.boomlings.com:443');
+  const opened = new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
+  const message = new Promise(resolve => socket.addEventListener('message', event => resolve(event.data), { once: true }));
+  await opened;
+  socket.send(Uint8Array.of(1, 2, 3));
+  const received = await Promise.race([
+    message,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('VNET response timed out')), 1500))
+  ]);
+  assert.deepEqual(Array.from(new Uint8Array(received)), [9, 8, 7]);
+  assert.equal(calls[0].url, 'https://gdserver.chedar.dev/vnet');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers['X-Vnet-Port'], '443');
+  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\\.boomlings\\.com#raw\\.tcp\\.443\\.\\d+$/);
+  assert.deepEqual(Array.from(calls[0].init.body), [1, 2, 3]);
+  socket.close();
+});
+
+test('VNET adapter rejects destinations outside the relay allowlist', async () => {
+  let requests = 0;
+  const Transport = loadTransport(async () => {
+    requests++;
+    return new Response(new Uint8Array(0), { status: 200 });
+  });
+  const socket = new Transport('wss://gdserver.chedar.dev/ws/example.com:443');
+  const error = new Promise(resolve => socket.addEventListener('error', resolve, { once: true }));
+  await Promise.race([
+    error,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('expected destination rejection')), 1000))
+  ]);
+  assert.equal(socket.readyState, socket.CLOSED);
+  assert.equal(requests, 0);
+});
