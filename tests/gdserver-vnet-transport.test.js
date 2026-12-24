@@ -94,3 +94,16 @@ test('VNET adapter rejects arbitrary hosts and non-443 ports', async () => {
   }
   assert.equal(requests, 0);
 });
+
+const onlineScriptStart = html.indexOf('<script id="gd-cyber-wisp-umd-v4">');
+assert.notEqual(onlineScriptStart, -1, 'online transport manager script must exist');
+const onlineContentStart = html.indexOf('>', onlineScriptStart) + 1;
+const onlineScriptEnd = html.indexOf('</script>', onlineContentStart);
+assert.notEqual(onlineScriptEnd, -1, 'online transport manager script must close');
+const onlineScript = html.slice(onlineContentStart, onlineScriptEnd);
+
+test('a new eligible online request retries VNET after an earlier failure', () => {
+  assert.match(onlineScript, /if\(relayEligible\)\{window\.__gdRelayDisabled=false;try\{var relayClient=await getRelayClient\(\)/);
+  assert.doesNotMatch(onlineScript, /relayDisabled/);
+  assert.match(onlineScript, /relayClientPromise=null;window\.__gdRelayClient=null;window\.__gdRelayFailureReason=/);
+});
