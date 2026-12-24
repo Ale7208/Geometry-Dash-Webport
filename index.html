@@ -507,13 +507,10 @@ XMLHttpRequest.prototype.send=function(){if(this.__gdWispXhrState)return window.
  *   https://www.newgrounds.com/audio/download/<songID>
  *
  * Modern Geometry Dash song-info responses contain the exact MP3 URL in
- * field 10. The verified browser-safe mirror is ngfiles-proxy.b-cdn.net,
- * which mirrors the audio.ngfiles.com path and returns CORS headers.
- *
- * We therefore prefer the exact song URL learned from the official song-info
- * response, replace only its host, and fetch it with the browser's native
- * fetch implementation (not WISP). The old Newgrounds-page resolver remains
- * as a fallback for cases where the song-info response is unavailable.
+ * field 10. Keep that official audio.ngfiles.com or audio-download.ngfiles.com
+ * URL unchanged and route the download through the shared gdserver VNET
+ * transport, which falls back to WISP if the relay is unavailable. The old
+ * Newgrounds-page resolver remains a fallback when song-info is unavailable.
  */
 if (window.__gdDynamicNgSongResolverInstalled) return;
 window.__gdDynamicNgSongResolverInstalled = true;
@@ -624,14 +621,7 @@ function __gdNgCleanMp3Url(raw) {
 }
 
 function __gdNgProxyMp3Url(mp3Url) {
-  try {
-    var u = new URL(mp3Url);
-    var host = u.hostname.toLowerCase();
-    if (host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com') {
-      u.hostname = 'ngfiles-proxy.b-cdn.net';
-      return u.href;
-    }
-  } catch (_) {}
+  /* Preserve Newgrounds' official audio host; gdserver/WISP routes it. */
   return mp3Url;
 }
 
@@ -927,11 +917,11 @@ window.__gdWispFetch = async function(input, init, target) {
 
   try {
     var mp3Url = await __gdNgResolveSong(songId);
-    var nativeFetch = window.__gdNativeFetch;
-    if (typeof nativeFetch !== 'function') throw new Error('native browser fetch bridge unavailable');
+    var onlineFetch = window.__gdWispFetch;
+    if (typeof onlineFetch !== 'function') throw new Error('gdserver/WISP online transport unavailable');
 
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-    console.log('[gd-ng-resolver] native-proxy download for song ' + songId + ' -> ' + mp3Url);
+    console.log('[gd-ng-resolver] gdserver/WISP download for song ' + songId + ' -> ' + mp3Url);
 
     /* Never pass the game's AbortSignal into the actual MP3 transport.
        Downloads must be isolated from the shared WISP session. */
@@ -955,7 +945,7 @@ window.__gdWispFetch = async function(input, init, target) {
       var firstError = null;
 
       try {
-        firstResponse = await nativeFetch(mp3Url, {
+        firstResponse = await onlineFetch(mp3Url, {
           method: method,
           headers: cleanHeaders,
           signal: songController.signal
@@ -979,7 +969,7 @@ window.__gdWispFetch = async function(input, init, target) {
       __gdNgInvalidateSongUrl(songId);
       mp3Url = await __gdNgResolveSong(songId, true);
 
-      firstResponse = await nativeFetch(mp3Url, {
+      firstResponse = await onlineFetch(mp3Url, {
         method: method,
         headers: cleanHeaders,
         signal: songController.signal
