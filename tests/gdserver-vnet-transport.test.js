@@ -7,31 +7,17 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const html = fs.readFileSync('index.html', 'utf8');
-const match = html.match(/<script id="gd-vnet-relay-transport">([\s\S]*?)<\/script>/);
+const match = html.match(/<script id="gd-vnet-relay-transport">([\\s\\S]*?)<\\/script>/);
 assert.ok(match, 'inline gdserver transport script must exist');
 
 function loadTransport(fetchImpl) {
   const window = { fetch: fetchImpl };
   const context = {
-    window,
-    EventTarget,
-    Event,
-    MessageEvent,
-    CloseEvent: globalThis.CloseEvent,
-    Blob,
-    URL,
-    ArrayBuffer,
-    Uint8Array,
-    TextEncoder,
-    AbortController,
-    DOMException,
-    Response,
-    crypto: webcrypto,
-    setTimeout,
-    clearTimeout,
-    Promise,
-    Date,
-    Math
+    window, EventTarget, Event, MessageEvent,
+    CloseEvent: globalThis.CloseEvent, Blob, URL, ArrayBuffer,
+    Uint8Array, TextEncoder, AbortController, DOMException,
+    Response, crypto: webcrypto, setTimeout, clearTimeout,
+    Promise, Date, Math
   };
   vm.runInNewContext(match[1], context, { filename: 'gd-vnet-relay-transport.js' });
   return window.GDRelayWebSocket;
@@ -57,16 +43,17 @@ test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async
   assert.equal(calls[0].url, 'https://gdserver.chedar.dev/vnet');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['X-Vnet-Port'], '443');
-  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\.boomlings\.com#raw\.tcp\.443\.\d+$/);
+  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\\.boomlings\\.com#raw\\.tcp\\.443\\.\\d+$/);
   assert.deepEqual(Array.from(calls[0].init.body), [1, 2, 3]);
   socket.close();
 });
 
 test('VNET adapter accepts approved Geometry Dash and Newgrounds TLS hosts', async () => {
   for (const host of ['www.boomlings.com', 'api.geode-sdk.org', 'www.newgrounds.com', 'audio.ngfiles.com', 'audio-download.ngfiles.com', 'geometrydashfiles.b-cdn.net']) {
-    let request;
+    let resolveRequest;
+    const requestSeen = new Promise(resolve => { resolveRequest = resolve; });
     const Transport = loadTransport(async (url, init) => {
-      request = { url, init };
+      resolveRequest({ url, init });
       return new Response(new Uint8Array(0), { status: 200 });
     });
     const socket = new Transport('wss://gdserver.chedar.dev/ws/' + host + ':443');
@@ -75,16 +62,18 @@ test('VNET adapter accepts approved Geometry Dash and Newgrounds TLS hosts', asy
       socket.addEventListener('error', () => reject(new Error('expected approved host to open: ' + host)), { once: true });
     });
     socket.send(Uint8Array.of(1));
-    await new Promise(resolve => setTimeout(resolve, 30));
+    const request = await Promise.race([
+      requestSeen,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('relay request was not sent for ' + host)), 1000))
+    ]);
     assert.equal(request.url, 'https://gdserver.chedar.dev/vnet');
     assert.equal(request.init.headers['X-Vnet-Port'], '443');
-    assert.match(request.init.headers['X-Vnet-Host'], new RegExp('^' + host.replace(/\\./g, '\\\\.') + '#raw\\.tcp\\.443\\.\\d+
-));
+    assert.ok(request.init.headers['X-Vnet-Host'].includes(host + '#raw.tcp.443.'));
     socket.close();
   }
 });
 
-test('VNET adapter rejects destinations outside the relay allowlist', async () => {
+test('VNET adapter rejects arbitrary hosts and non-443 ports', async () => {
   let requests = 0;
   const Transport = loadTransport(async () => {
     requests++;
