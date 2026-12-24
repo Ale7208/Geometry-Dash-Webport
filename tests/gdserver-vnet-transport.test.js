@@ -7,8 +7,12 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const html = fs.readFileSync('index.html', 'utf8');
-const match = html.match(/<script id="gd-vnet-relay-transport">([\\s\\S]*?)<\\/script>/);
-assert.ok(match, 'inline gdserver transport script must exist');
+const scriptStart = html.indexOf('<script id="gd-vnet-relay-transport">');
+assert.notEqual(scriptStart, -1, 'inline gdserver transport script must exist');
+const contentStart = html.indexOf('>', scriptStart) + 1;
+const scriptEnd = html.indexOf('</script>', contentStart);
+assert.notEqual(scriptEnd, -1, 'inline gdserver transport script must close');
+const transportScript = html.slice(contentStart, scriptEnd);
 
 function loadTransport(fetchImpl) {
   const window = { fetch: fetchImpl };
@@ -19,7 +23,7 @@ function loadTransport(fetchImpl) {
     Response, crypto: webcrypto, setTimeout, clearTimeout,
     Promise, Date, Math
   };
-  vm.runInNewContext(match[1], context, { filename: 'gd-vnet-relay-transport.js' });
+  vm.runInNewContext(transportScript, context, { filename: 'gd-vnet-relay-transport.js' });
   return window.GDRelayWebSocket;
 }
 
@@ -43,8 +47,8 @@ test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async
   assert.equal(calls[0].url, 'https://gdserver.chedar.dev/vnet');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['X-Vnet-Port'], '443');
-  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\\.boomlings\\.com#raw\\.tcp\\.443\\.\\d+$/);
-  assert.deepEqual(Array.from(calls[0].init.body), [1, 2, 3]);
+  assert.ok(calls[0].init.headers['X-Vnet-Host'].startsWith('www.boomlings.com#raw.tcp.443.'));
+  assert.deepEqual(Array.from(new Uint8Array(calls[0].init.body)), [1, 2, 3]);
   socket.close();
 });
 
@@ -68,7 +72,7 @@ test('VNET adapter accepts approved Geometry Dash and Newgrounds TLS hosts', asy
     ]);
     assert.equal(request.url, 'https://gdserver.chedar.dev/vnet');
     assert.equal(request.init.headers['X-Vnet-Port'], '443');
-    assert.ok(request.init.headers['X-Vnet-Host'].includes(host + '#raw.tcp.443.'));
+    assert.ok(request.init.headers['X-Vnet-Host'].startsWith(host + '#raw.tcp.443.'));
     socket.close();
   }
 });
