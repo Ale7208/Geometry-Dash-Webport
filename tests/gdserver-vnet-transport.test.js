@@ -62,18 +62,42 @@ test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async
   socket.close();
 });
 
+test('VNET adapter accepts approved Geometry Dash and Newgrounds TLS hosts', async () => {
+  for (const host of ['www.boomlings.com', 'api.geode-sdk.org', 'www.newgrounds.com', 'audio.ngfiles.com', 'audio-download.ngfiles.com', 'geometrydashfiles.b-cdn.net']) {
+    let request;
+    const Transport = loadTransport(async (url, init) => {
+      request = { url, init };
+      return new Response(new Uint8Array(0), { status: 200 });
+    });
+    const socket = new Transport('wss://gdserver.chedar.dev/ws/' + host + ':443');
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', () => reject(new Error('expected approved host to open: ' + host)), { once: true });
+    });
+    socket.send(Uint8Array.of(1));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(request.url, 'https://gdserver.chedar.dev/vnet');
+    assert.equal(request.init.headers['X-Vnet-Port'], '443');
+    assert.match(request.init.headers['X-Vnet-Host'], new RegExp('^' + host.replace(/\\./g, '\\\\.') + '#raw\\.tcp\\.443\\.\\d+
+));
+    socket.close();
+  }
+});
+
 test('VNET adapter rejects destinations outside the relay allowlist', async () => {
   let requests = 0;
   const Transport = loadTransport(async () => {
     requests++;
     return new Response(new Uint8Array(0), { status: 200 });
   });
-  const socket = new Transport('wss://gdserver.chedar.dev/ws/example.com:443');
-  const error = new Promise(resolve => socket.addEventListener('error', resolve, { once: true }));
-  await Promise.race([
-    error,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('expected destination rejection')), 1000))
-  ]);
-  assert.equal(socket.readyState, socket.CLOSED);
+  for (const destination of ['example.com:443', 'www.newgrounds.com:80', 'audio.ngfiles.com:8443']) {
+    const socket = new Transport('wss://gdserver.chedar.dev/ws/' + destination);
+    const error = new Promise(resolve => socket.addEventListener('error', resolve, { once: true }));
+    await Promise.race([
+      error,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('expected destination rejection: ' + destination)), 1000))
+    ]);
+    assert.equal(socket.readyState, socket.CLOSED);
+  }
   assert.equal(requests, 0);
 });
