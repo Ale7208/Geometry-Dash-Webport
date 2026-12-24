@@ -145,7 +145,7 @@ var RELAY_SUFFIXES = [
   '.ngfiles.com', '.geometrydashfiles.com', '.geode-sdk.org'
 ];
 function isRelayHost(host) {
-  host = String(host || '').toLowerCase().replace(/\\.$/, '');
+  host = String(host || '').toLowerCase().replace(/\.$/, '');
   if (RELAY_HOSTS.indexOf(host) >= 0) return true;
   return RELAY_SUFFIXES.some(function(suffix) { return host.endsWith(suffix); });
 }
