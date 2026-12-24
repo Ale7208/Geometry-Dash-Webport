@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const html = fs.readFileSync('index.html', 'utf8');
-const match = html.match(/<script id="gd-vnet-relay-transport">([\\s\\S]*?)<\\/script>/);
+const match = html.match(/<script id="gd-vnet-relay-transport">([\s\S]*?)<\/script>/);
 assert.ok(match, 'inline gdserver transport script must exist');
 
 function loadTransport(fetchImpl) {
@@ -57,7 +57,7 @@ test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async
   assert.equal(calls[0].url, 'https://gdserver.chedar.dev/vnet');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['X-Vnet-Port'], '443');
-  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\\.boomlings\\.com#raw\\.tcp\\.443\\.\\d+$/);
+  assert.match(calls[0].init.headers['X-Vnet-Host'], /^www\.boomlings\.com#raw\.tcp\.443\.\d+$/);
   assert.deepEqual(Array.from(calls[0].init.body), [1, 2, 3]);
   socket.close();
 });
