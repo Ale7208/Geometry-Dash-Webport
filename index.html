@@ -923,8 +923,9 @@ window.__gdWispFetch = async function(input, init, target) {
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
     console.log('[gd-ng-resolver] gdserver/WISP download for song ' + songId + ' -> ' + mp3Url);
 
-    /* Never pass the game's AbortSignal into the actual MP3 transport.
-       Downloads must be isolated from the shared WISP session. */
+    /* Use a dedicated controller so the download timeout and cancellation
+       do not depend on the game's original request object. The transport is
+       shared with online requests and automatically falls back to WISP. */
     var cleanHeaders = new Headers();
     try {
       if (init && init.headers) {
@@ -987,10 +988,9 @@ window.__gdWispFetch = async function(input, init, target) {
       clearTimeout(songTimer);
     }
   } catch (error) {
-    /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
-       failed song must never poison the shared WISP session used by online
-       features. */
-    if (wispDebug()) wispDiag('[gd-ng-resolver] native-proxy download failed for song ' + songId + '; WISP fallback intentionally disabled:', error);
+    /* A failed song download is reported to the game; the shared transport
+       has already attempted VNET and its configured WISP fallback. */
+    if (wispDebug()) wispDiag('[gd-ng-resolver] gdserver/WISP download failed for song ' + songId + ':', error);
     throw error;
   }
 };
