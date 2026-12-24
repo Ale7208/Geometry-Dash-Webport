@@ -131,36 +131,577 @@ try{var sc400Observer=new MutationObserver(function(ms){ms.forEach(function(m){v
 (function(){
 'use strict';
 var WISP_POOL=[
+  'wss://arsenic.smartfoloo.space/wisp/',
+  'wss://mizumath.com/warp/',
+  'wss://216.128.143.160/wisp/',
+  'wss://mizumath.com/wisp/',
+  'wss://app-dry-waterfall-5636.fly.dev/wisp/',
+  'wss://mizumath.com/wispr/',
+  'wss://terbiumon.top/wisp/',
+  'wss://whatthesigmund.govt.hu/wisp/',
+  'wss://truffled.lol/wisp/',
+  'wss://endiseducation.org/c30fd5cb2e2c74/',
+  'wss://gointospace.app/wisp/',
+  'wss://olive-fun.com/wisp/',
+  'wss://tinf0il.site/wisp/',
+  'wss://holywisp.fracit.al/',
+  'wss://daydreamx.pro/wisp/',
+  'wss://cdn.dbihm.com/wisp/',
+  'wss://cdn.xn--4k0b710b2to.xyz/wisp/',
+  'wss://hf5948e.eclipsecastello.net/wisp/',
+  'wss://invisiproxy.com/wisp/',
+  'wss://wisp.webmc.fun/wisp/',
+  'wss://lrga.space/wisp/',
+  'wss://linuxontab-net.fly.dev/wisp/',
+  'wss://shadow.curesoutpost.com/wisp/',
+  'wss://nativegames.net/wisp/',
+  'wss://wisp.webmc.fun/',
+  'wss://bare-server.fly.dev/wisp/',
+  'wss://hyprproxy.lrga.space/wisp/',
+  'wss://wisp.mercurywork.shop/wisp/',
+  'wss://h9bd871.govt.hu/wisp/',
+  'wss://lichology.com/wisp/',
+  'wss://mages.io/wisp/',
+  'wss://anura.pro/',
+  'wss://shadow-3.swanndvr.net/wisp/',
+  'wss://wisp.freewisp.org/',
+  'wss://hurt-agata-liventcord-api-7072e9a6.koyeb.app/',
+  'wss://auroa.govt.hu/wisp/',
+  'wss://phosphur.etcherfx.dev/wisp/',
+  'wss://garbsoftball.com/wisp/',
+  'wss://phonehome.ws4k.net/wisp/',
+  'wss://wisp.chedar.dev/',
+  'wss://anura.pro/wisp/',
+  'wss://definitelyscience.com/wisp/',
+  'wss://h6b9916.crazyboulder.org/wisp/',
+  'wss://browserjs-production.up.railway.app/wisp/',
+  'wss://studyworkandmore.uk/wisp/',
+  'wss://explorer.athom.lol/wisp/',
+  'wss://bestspark.org/wisp/',
+  'wss://shasta-dtg.pages.dev/wisp/',
+  'wss://pgis-wisp.joytree.site/',
+  'wss://pgis-wisp.joytree.site/wisp/',
+  'wss://edushasta.lol/wisp/',
+  'wss://ao.soccer/wisp/',
+  'wss://dify.mystudy.lol/wisp/',
+  'wss://tokyo.new-updates.info/wisp/',
+  'wss://holyunblocker.org/wisp/',
+  'wss://lunaron.top/wisp/',
+  'wss://55gms.com/wisp/',
+  'wss://wisp.baby/',
+  'wss://wisp.mercurywork.shop/',
+  'wss://civil.quartinal.me/wisp/',
+  'wss://wisp.terbiumon.top/wisp/',
+  'wss://itcode.fyi/api/',
+  'wss://itcode.vip/api/',
   'wss://cyberacademy.forwarder-soft.com/wisp/',
   'wss://us-east.wisp.q13x.com/',
   'wss://eu-central.wisp.q13x.com/',
   'wss://se-asia.wisp.q13x.com/',
-  'wss://fern.best/wisp/',
-  'wss://holyunblocker.org/wisp/',
   'wss://wisp.webmc.xyz/',
   'wss://webmc.xyz/api/wisp/',
-  'wss://wisp.mercurywork.shop/'
+  'wss://gd-wisp-cloudflare.castlesmp.workers.dev/',
+  'wss://petezahgames.com/wisp/',
+  'wss://redproxy.org/wisp/',
+  'wss://hf37beb.gsemma.com/wisp/',
+  'wss://prox.t4ctica1yt.workers.dev/wisp/',
+  'wss://aplusmartialarts-templehills.com/socket/',
+  'wss://bananadogstore.com/socket/',
+  'wss://fern.best/wisp/',
+  'wss://motor-cycle-part.org/wisp/',
+  'wss://restorecounselingcenter.org/socket/',
+  'wss://actingoutdoor.com/socket/',
+  'wss://classroom.the-game-vault.men/wisp/',
+  'wss://n.schoology.lat/connection/',
+  'wss://edu.studio16.ru/connection/',
+  'wss://edu.it123.net/connection/',
+  'wss://edu.ekivotos.gr/connection',
+  'wss://edu.contratoslab.cl/connection/',
+  'wss://interstellar.zdertis.net/wisp',
+  'wss://interstellar.zubex.net/wisp',
+  'wss://inter.casaskrater.cl/wisp',
+  'wss://inter.myk.sh/wisp',
+  'wss://interstellar.bailesti.info/wisp',
+  'wss://interstellar.bashrc.net/wisp',
+  'wss://interstellar.woodvilleweather.com/wisp',
+  'wss://h9bd871.govt.hu/wisp',
+  'wss://hf5948e.eclipsecastello.net/wisp',
+  'wss://nocc.deepee.com/wisp',
+  'wss://h6b9916.crazyboulder.org/wisp',
+  'wss://cdn.dr8.ca/wisp',
+  'wss://ixl725979-saugatr.devops-team.pl/wisp',
+  'wss://cdn.xn--4k0b710b2to.xyz/wisp',
+  'wss://ytsaugatr452152541-family317885.argentinavision2020.com/wisp',
+  'wss://cdn.umbrella.rest/wisp'
 ];
+// Preserve the complete shipped Wisp list as the default recovery pool.
+// User edits are saved in localStorage and restored on subsequent page loads.
+function validWispUrl(value){
+  try{
+    var u=new URL(String(value||'').trim());
+    return u.protocol==='wss:'&&!!u.hostname&&!u.username&&!u.password&&!u.search&&!u.hash;
+  }catch(e){return false;}
+}
+function normalizeWispPool(list){
+  if(!Array.isArray(list))throw new Error('Wisp list must be an array.');
+  var out=[],seen=Object.create(null);
+  list.forEach(function(value){
+    var raw=String(value||'').trim();
+    if(!validWispUrl(raw))throw new Error('Invalid Wisp address: '+raw);
+    var parsed=new URL(raw);
+    // libcurl-transport requires the Wisp URL to end in a slash. Normalize
+    // legacy entries rather than allowing a single malformed URL to break init.
+    if(!parsed.pathname.endsWith('/'))parsed.pathname+='/';
+    var url=parsed.href;
+    if(!seen[url]){seen[url]=true;out.push(url);}
+  });
+  if(!out.length)throw new Error('Keep at least one Wisp server.');
+  return out;
+}
+// Normalize the shipped defaults too: older versions included endpoints
+// without the trailing slash required by libcurl-transport.
+var WISP_DEFAULT_POOL=normalizeWispPool(WISP_POOL);
+var WISP_STORAGE_KEY='gdWispPool';
+try {
+  var savedWispPool=localStorage.getItem(WISP_STORAGE_KEY);
+  if(savedWispPool!==null){
+    var parsedWispPool=JSON.parse(savedWispPool);
+    if(Array.isArray(parsedWispPool)&&parsedWispPool.length){
+      WISP_POOL=normalizeWispPool(parsedWispPool);
+    } else {
+      WISP_POOL=WISP_DEFAULT_POOL.slice();
+      localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(WISP_POOL));
+    }
+  } else {
+    WISP_POOL=WISP_DEFAULT_POOL.slice();
+    localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(WISP_POOL));
+  }
+} catch(wispStorageError) {
+  WISP_POOL=WISP_DEFAULT_POOL.slice();
+  try { localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(WISP_POOL)); } catch(ignore) {}
+}
 var WISP=WISP_POOL[0];
-var clientPromises=new Array(WISP_POOL.length).fill(null);
 var clientFailures=new Array(WISP_POOL.length).fill(0);
 var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
 var currentWispIndex=0;
-function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
-function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
-function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
-async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b instanceof URLSearchParams)return b.toString();return b;}if(input&&typeof input!=='string'&&input.body){try{return await input.clone().arrayBuffer();}catch(e){}}return undefined;}
-function timeout(p,ms,label){var t;return Promise.race([p,new Promise(function(_,rej){t=setTimeout(function(){rej(new TypeError(label+' timed out'));},ms);})]).finally(function(){clearTimeout(t);});}
-function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
-function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
+var wispPoolGeneration=0;
+
+// libcurl.js stores its Wisp WebSocket URL on the shared module, not on an
+// HTTPSession. Keep exactly one initialized LibcurlClient and switch endpoints
+// only after every request using the current session has released its lease.
+var activeWispClient=null;
+var activeWispIndex=-1;
+var activeWispGeneration=-1;
+var activeWispRequests=0;
+var activeWispDrain=null;
+var wispManagerQueue=Promise.resolve();
+
+function withWispManagerLock(task){
+  var result=wispManagerQueue.then(task,task);
+  wispManagerQueue=result.then(function(){},function(){});
+  return result;
+}
+function waitForWispDrain(){
+  if(activeWispRequests===0)return Promise.resolve();
+  if(!activeWispDrain){
+    var resolveDrain;
+    var promise=new Promise(function(resolve){resolveDrain=resolve;});
+    activeWispDrain={promise:promise,resolve:resolveDrain};
+  }
+  return activeWispDrain.promise;
+}
+function disposeWispClient(client){
+  if(!client)return Promise.resolve();
+  var session=client.session;
+  client.session=null;
+  client.ready=false;
+  if(!session||typeof session.close!=='function')return Promise.resolve();
+  try{return Promise.resolve(session.close()).catch(function(error){wispDiag('[gd-wisp] HTTPSession.close() failed:',error);});}
+  catch(error){wispDiag('[gd-wisp] HTTPSession.close() failed:',error);return Promise.resolve();}
+}
+function releaseWispLease(lease){
+  if(!lease||lease.released)return;
+  lease.released=true;
+  if(lease.client!==activeWispClient)return;
+  activeWispRequests=Math.max(0,activeWispRequests-1);
+  if(activeWispRequests===0&&activeWispDrain){
+    var drain=activeWispDrain;
+    activeWispDrain=null;
+    drain.resolve();
+  }
+}
+function eligible(url){
+  try{
+    var parsed=new URL(url,document.baseURI);
+    if(parsed.protocol!=='https:'||parsed.username||parsed.password)return false;
+    var h=parsed.hostname.toLowerCase();
+    return h==='boomlings.com'||h.endsWith('.boomlings.com')||
+      h==='robtopgames.org'||h.endsWith('.robtopgames.org')||
+      h==='ngfiles.com'||h.endsWith('.ngfiles.com')||
+      h==='newgrounds.com'||h.endsWith('.newgrounds.com')||
+      h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||
+      h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||
+      h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||
+      h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||
+      h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');
+  }catch(e){return false;}
+}
+function headersObject(h){
+  var o={};
+  if(!h)return o;
+  try{
+    if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});
+    else for(var k in h)if(Object.prototype.hasOwnProperty.call(h,k))o[k]=h[k];
+  }catch(e){}
+  return o;
+}
+function headerObj(h){
+  var o=headersObject(h);
+  if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';
+  if(!o['Accept']&&!o['accept'])o['Accept']='*/*';
+  return o;
+}
+async function bodyOf(input,init,m){
+  if(m==='GET'||m==='HEAD')return undefined;
+  if(init&&Object.prototype.hasOwnProperty.call(init,'body')){
+    var b=init.body;
+    if(b instanceof URLSearchParams)return b.toString();
+    return b;
+  }
+  if(input&&typeof input!=='string'&&input.body){
+    try{return await input.clone().arrayBuffer();}catch(e){}
+  }
+  return undefined;
+}
+function timeout(p,ms,label,onTimeout,onLate){
+  var timer,expired=false,settled=false;
+  return new Promise(function(resolve,reject){
+    timer=setTimeout(function(){
+      if(settled)return;
+      expired=true;settled=true;
+      try{if(typeof onTimeout==='function')onTimeout();}catch(e){}
+      reject(new TypeError(label+' timed out'));
+    },Math.max(1,ms));
+    Promise.resolve(p).then(function(value){
+      if(expired){try{if(typeof onLate==='function')onLate(value);}catch(e){}return;}
+      if(settled)return;
+      settled=true;clearTimeout(timer);resolve(value);
+    },function(error){
+      if(expired||settled)return;
+      settled=true;clearTimeout(timer);reject(error);
+    });
+  });
+}
+function rawPairs(resp){
+  var a=[];
+  try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}
+  return a;
+}
+function respHeaders(resp){
+  var h=new Headers(),a=rawPairs(resp);
+  for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}
+  return h;
+}
 function wispDebug(){return /[?&]debug(?:=|&|$)/i.test(location.search);}
-function wispDiag(){if(!wispDebug())return false;try{console.info.apply(console,arguments);}catch(e){}return true;}
-function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;if(wispDebug())wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
-function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
-async function createClient(idx){var url=WISP_POOL[idx];var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
-async function getClient(forceNext){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');var idx=nextWispIndex(!!forceNext);if(idx<0){throw new Error('all WISP endpoints are temporarily cooling down');}currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;var p=clientPromises[idx];if(!p){p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});clientPromises[idx]=p;}var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);return {client:c,index:idx,url:WISP_POOL[idx]};}
-async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;var lastErr=null;for(var hop=0;hop<WISP_POOL.length;hop++){var info;try{info=await getClient(hop>0);}catch(e){lastErr=e;continue;}var c=info.client;var idx=info.index;try{var p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;if(st===403||st===429||st===502||st===503||st===504){var wait=st===403?180000:90000;markBad(idx,wait,'upstream HTTP '+st);lastErr=new TypeError('WISP upstream refused '+st);continue;}if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}catch(e){if(e&&e.name==='AbortError')throw e;markBad(idx,30000,e);lastErr=e;}}
-throw lastErr||new TypeError('all WISP endpoints failed');}
+function wispDiag(){
+  if(!wispDebug())return false;
+  try{console.info.apply(console,arguments);}catch(e){}
+  return true;
+}
+function markBad(idx,ms,why){
+  if(idx<0||idx>=clientCooldownUntil.length)return;
+  clientCooldownUntil[idx]=Date.now()+ms;
+  clientFailures[idx]++;
+  wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);
+}
+function nextWispIndex(skipCurrent,used){
+  var now=Date.now();
+  var start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;
+  for(var n=0;n<WISP_POOL.length;n++){
+    var idx=(start+n)%WISP_POOL.length;
+    if((!used||!used[idx])&&clientCooldownUntil[idx]<=now)return idx;
+  }
+  return -1;
+}
+async function getClient(idx){
+  return withWispManagerLock(async function(){
+    var generation=wispPoolGeneration;
+    var pool=WISP_POOL;
+    if(!pool[idx])throw new Error('Wisp server index is no longer available');
+    if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function'){
+      throw new Error('LibcurlTransport.LibcurlClient unavailable');
+    }
+
+    // A different endpoint cannot be installed while requests still use the
+    // current global libcurl WebSocket configuration/session.
+    if(activeWispRequests>0&&(activeWispIndex!==idx||activeWispGeneration!==generation)){
+      await waitForWispDrain();
+    }
+    if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+      throw new DOMException('The Wisp pool changed while waiting for the transport','AbortError');
+    }
+
+    if(activeWispClient&&activeWispIndex===idx&&activeWispGeneration===generation&&activeWispClient.ready){
+      activeWispRequests++;
+      currentWispIndex=idx;WISP=pool[idx];
+      window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;
+      return {client:activeWispClient,index:idx,url:WISP,generation:generation,released:false};
+    }
+
+    if(activeWispRequests>0)await waitForWispDrain();
+    if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+      throw new DOMException('The Wisp pool changed before transport initialization','AbortError');
+    }
+
+    if(activeWispClient){
+      var previous=activeWispClient;
+      activeWispClient=null;activeWispIndex=-1;activeWispGeneration=-1;
+      await disposeWispClient(previous);
+    }
+
+    var url=pool[idx];
+    var client=new window.LibcurlTransport.LibcurlClient({wisp:url,transport:'wisp'});
+    try{
+      // Do not race this global mutation against another initialization. The
+      // package's init() calls libcurl.set_websocket(url) before creating its
+      // HTTPSession; an artificial timeout cannot cancel that global side effect.
+      await client.init();
+      if(generation!==wispPoolGeneration||pool!==WISP_POOL){
+        await disposeWispClient(client);
+        throw new DOMException('The Wisp pool changed during transport initialization','AbortError');
+      }
+      if(!client.ready||!client.session)throw new Error('libcurl/WISP transport did not create a ready HTTPSession');
+    }catch(error){
+      await disposeWispClient(client);
+      throw error;
+    }
+
+    activeWispClient=client;
+    activeWispIndex=idx;
+    activeWispGeneration=generation;
+    activeWispRequests++;
+    currentWispIndex=idx;WISP=url;
+    window.__gdWispClient=client;
+    window.__gdWispReady=true;
+    window.__gdWispWispURL=url;window.__gdWispURL=url;
+    wispDiag('[gd-wisp] initialized shared libcurl/WISP session:',url);
+    return {client:client,index:idx,url:url,generation:generation,released:false};
+  });
+}
+function stripSensitiveHeaders(headers){
+  var blocked=/^(authorization|proxy-authorization|cookie|cookie2|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i;
+  Object.keys(headers).forEach(function(name){if(blocked.test(name))delete headers[name];});
+}
+function managedResponseBody(body,requestController,externalSignal,deadline,release){
+  if(!body){release();return null;}
+  var reader=body.getReader();
+  var streamController=null,closed=false,cleaned=false,timer=null;
+  function cleanup(){
+    if(cleaned)return;
+    cleaned=true;
+    if(timer!==null)clearTimeout(timer);
+    if(externalSignal)try{externalSignal.removeEventListener('abort',onExternalAbort);}catch(e){}
+    try{reader.releaseLock();}catch(e){}
+    release();
+  }
+  function fail(reason){
+    if(closed)return;
+    closed=true;
+    try{requestController.abort();}catch(e){}
+    if(streamController)try{streamController.error(reason);}catch(e){}
+    // Abort first, then release the lease immediately. The session manager may
+    // now safely close this session once any other request leases have drained.
+    var cancellation;
+    try{cancellation=reader.cancel(reason);}catch(e){}
+    cleanup();
+    Promise.resolve(cancellation).catch(function(){});
+  }
+  function onExternalAbort(){
+    fail(new DOMException('The operation was aborted','AbortError'));
+  }
+  var stream=new ReadableStream({
+    start:function(controller){
+      streamController=controller;
+      var remaining=deadline-Date.now();
+      if(remaining<=0){fail(new TypeError('WISP response body deadline exceeded'));return;}
+      timer=setTimeout(function(){
+        fail(new TypeError('WISP response body timed out'));
+      },remaining);
+      if(externalSignal){
+        externalSignal.addEventListener('abort',onExternalAbort,{once:true});
+        if(externalSignal.aborted)onExternalAbort();
+      }
+    },
+    pull:async function(controller){
+      if(closed)return;
+      try{
+        var result=await reader.read();
+        if(closed)return;
+        if(result.done){
+          closed=true;
+          controller.close();
+          cleanup();
+          return;
+        }
+        controller.enqueue(result.value);
+      }catch(error){
+        if(closed)return;
+        closed=true;
+        cleanup();
+        controller.error(error);
+      }
+    },
+    cancel:async function(reason){
+      if(closed)return;
+      closed=true;
+      try{requestController.abort();}catch(e){}
+      var cancellation;
+      try{cancellation=reader.cancel(reason);}catch(e){}
+      // Release the session lease even if an underlying stream's cancel hook
+      // is slow or never settles; the aborted request no longer owns the body.
+      cleanup();
+      try{await cancellation;}catch(e){}
+    }
+  });
+  return stream;
+}
+async function doFetch(input,init,target){
+  init=init||{};
+  var method=String(init.method||(input&&input.method)||'GET').toUpperCase();
+  var url=new URL(target||((typeof input==='string')?input:input.url),document.baseURI);
+  if(url.protocol!=='https:'||!eligible(url.href))throw new TypeError('WISP requires an approved HTTPS destination');
+  var body=await bodyOf(input,init,method);
+  var headers=headerObj(init.headers!=null?init.headers:(input&&input.headers));
+  var externalSignal=init.signal;
+  var deadline=Date.now()+35000;
+  var used=Object.create(null),attempts=0,lastError=null;
+  var maxAttempts=Math.min(3,WISP_POOL.length),maxRedirects=5;
+
+  if(externalSignal&&externalSignal.aborted){
+    throw new DOMException('The operation was aborted','AbortError');
+  }
+
+  while(attempts<maxAttempts&&Date.now()<deadline){
+    var index=nextWispIndex(attempts>0,used);
+    if(index<0)break;
+    used[index]=true;attempts++;
+
+    var lease=null,requestController=null,abortListener=null;
+    var responseOwnsLease=false,attemptMarkedBad=false;
+    try{
+      var remaining=deadline-Date.now();
+      if(remaining<=0)break;
+      lease=await getClient(index);
+      var client=lease.client;
+      if(externalSignal){
+        abortListener=function(){
+          if(requestController)try{requestController.abort();}catch(e){}
+        };
+        externalSignal.addEventListener('abort',abortListener,{once:true});
+        if(externalSignal.aborted)throw new DOMException('The operation was aborted','AbortError');
+      }
+
+      var redirects=0;
+      while(true){
+        remaining=deadline-Date.now();
+        if(remaining<=0)throw new TypeError('WISP request deadline exceeded');
+        if(externalSignal&&externalSignal.aborted){
+          throw new DOMException('The operation was aborted','AbortError');
+        }
+
+        requestController=new AbortController();
+        var activeController=requestController;
+        var requestPromise=client.session.fetch(url.href,{
+          method:method,headers:headers,body:body,redirect:'manual',signal:activeController.signal
+        });
+        var response=await timeout(
+          requestPromise,
+          Math.min(12000,remaining),
+          'WISP request',
+          function(){try{activeController.abort();}catch(e){}},
+          function(lateResponse){
+            if(lateResponse&&lateResponse.body&&lateResponse.body.cancel){
+              try{lateResponse.body.cancel();}catch(e){}
+            }
+          }
+        );
+        if(externalSignal&&externalSignal.aborted){
+          try{if(response.body)response.body.cancel();}catch(e){}
+          throw new DOMException('The operation was aborted','AbortError');
+        }
+
+        var status=Number(response.status)||0;
+        var locationHeader=null;
+        rawPairs(response).forEach(function(pair){
+          if(String(pair[0]).toLowerCase()==='location')locationHeader=pair[1];
+        });
+
+        if(status>=300&&status<400&&locationHeader){
+          if(redirects>=maxRedirects)throw new TypeError('WISP redirect limit exceeded');
+          var nextUrl=new URL(locationHeader,url);
+          if(nextUrl.protocol!=='https:'||nextUrl.username||nextUrl.password||!eligible(nextUrl.href)){
+            throw new TypeError('WISP redirect destination is not allowed: '+nextUrl.origin);
+          }
+          if(nextUrl.origin!==url.origin&&(status===307||status===308)&&body!==undefined){
+            throw new TypeError('Cross-origin body-preserving WISP redirects are not allowed');
+          }
+          if(nextUrl.origin!==url.origin)stripSensitiveHeaders(headers);
+          if(status===303||((status===301||status===302)&&method==='POST')){
+            method='GET';body=undefined;
+            delete headers['Content-Type'];delete headers['content-type'];
+          }
+          try{if(response.body)await response.body.cancel();}catch(e){}
+          requestController=null;
+          url=nextUrl;redirects++;
+          continue;
+        }
+
+        if(status===408||status===500||status===502||status===503||status===504||status===403||status===429){
+          var cooldown=status===403?180000:(status===429?90000:15000);
+          markBad(index,cooldown,'upstream HTTP '+status);
+          attemptMarkedBad=true;
+          try{if(response.body)await response.body.cancel();}catch(e){}
+          throw new TypeError('WISP upstream returned retryable HTTP '+status);
+        }
+
+        var bodyStream=managedResponseBody(
+          status===204||status===304||method==='HEAD'?null:response.body,
+          activeController,
+          externalSignal,
+          deadline,
+          function(){releaseWispLease(lease);}
+        );
+        var finalResponse;
+        try{
+          finalResponse=new Response(bodyStream,{
+            status:status,
+            statusText:response.statusText||'',
+            headers:respHeaders(response)
+          });
+        }catch(responseError){
+          if(bodyStream)try{await bodyStream.cancel(responseError);}catch(e){}
+          throw responseError;
+        }
+        responseOwnsLease=true;
+        requestController=null;
+        return finalResponse;
+      }
+    }catch(error){
+      if((error&&error.name==='AbortError')||(externalSignal&&externalSignal.aborted)){
+        throw (error&&error.name==='AbortError'?error:new DOMException('The operation was aborted','AbortError'));
+      }
+      lastError=error;
+      if(!attemptMarkedBad)markBad(index,30000,error);
+    }finally{
+      if(externalSignal&&abortListener){
+        try{externalSignal.removeEventListener('abort',abortListener);}catch(e){}
+      }
+      if(!responseOwnsLease&&lease)releaseWispLease(lease);
+      requestController=null;
+    }
+  }
+  throw lastError||new TypeError('WISP request deadline exceeded or no healthy Wisp server is available');
+}
 var nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send,nativeSet=XMLHttpRequest.prototype.setRequestHeader,nativeGet=XMLHttpRequest.prototype.getResponseHeader,nativeAll=XMLHttpRequest.prototype.getAllResponseHeaders,nativeAbort=XMLHttpRequest.prototype.abort;
 function ev(x,t){try{x.dispatchEvent(new Event(t));}catch(e){}}
 function def(o,n,g,set){try{Object.defineProperty(o,n,{configurable:true,enumerable:true,get:g,set:set});}catch(e){}}
@@ -172,11 +713,46 @@ function wopen(m,url,async,user,password){if(async===false||typeof url!=='string
 function wsend(b){var s=this.__gdWispXhrState;if(!s)return nativeSend.apply(this,arguments);s.sent=true;if(b instanceof URLSearchParams){b=b.toString();if(!s.h.some(function(p){return p[0].toLowerCase()==='content-type';}))s.h.push(['Content-Type','application/x-www-form-urlencoded;charset=UTF-8']);}ev(this,'loadstart');finish(this,s,b);}
 window.__gdWispEligible=eligible;
 window.__gdWispFetch=doFetch;
-window.__gdWispInit=getClient;
+window.__gdWispInit=async function(forceNext){var idx=nextWispIndex(!!forceNext);if(idx<0)throw new Error('all Wisp endpoints are cooling down');var lease=await getClient(idx);var result={client:lease.client,index:lease.index,url:lease.url};releaseWispLease(lease);return result;};
 window.__gdWispWispURL=WISP;
 window.__gdWispOpen=wopen;
 window.__gdWispSend=wsend;
 window.__gdWispPool=WISP_POOL.slice();
+window.__gdSetWispPool=function(nextPool){
+  var normalized=normalizeWispPool(nextPool);
+  try{
+    localStorage.setItem(WISP_STORAGE_KEY,JSON.stringify(normalized));
+  }catch(storageError){
+    console.warn('[gd-wisp] Could not save Wisp list:',storageError);
+    throw new Error('Could not save Wisp settings on this device. Check browser storage and try again.');
+  }
+
+  // Invalidate queued initializations immediately. Existing requests keep their
+  // leased session until their response streams finish or are cancelled.
+  wispPoolGeneration++;
+  WISP_POOL=normalized;
+  WISP=WISP_POOL[0];
+  clientFailures=new Array(WISP_POOL.length).fill(0);
+  clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
+  currentWispIndex=0;
+  window.__gdWispPool=WISP_POOL.slice();
+  window.__gdWispWispURL=WISP;
+  window.__gdWispURL=WISP;
+  window.__gdWispReady=false;
+
+  if(activeWispRequests===0&&activeWispClient){
+    var staleClient=activeWispClient;
+    activeWispClient=null;
+    activeWispIndex=-1;
+    activeWispGeneration=-1;
+    window.__gdWispClient=null;
+    disposeWispClient(staleClient);
+  }else if(activeWispClient){
+    // The current session is deliberately retained until its last lease ends.
+    activeWispGeneration=-1;
+  }
+  return WISP_POOL.slice();
+};
 XMLHttpRequest.prototype.open=wopen;
 XMLHttpRequest.prototype.setRequestHeader=function(n,v){var s=this.__gdWispXhrState;if(!s)return nativeSet.apply(this,arguments);s.h.push([String(n),String(v)]);};
 XMLHttpRequest.prototype.getResponseHeader=function(n){var s=this.__gdWispXhrState;if(!s)return nativeGet.apply(this,arguments);return s.rs<2?null:hval(s,n);};
@@ -381,6 +957,8 @@ function __gdNgCleanMp3Url(raw) {
     var host = u.hostname.toLowerCase();
     if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') return null;
     if (!/\.mp3$/i.test(u.pathname)) return null;
+    // Always use HTTPS for NGFiles audio requests, even if the API returned HTTP.
+    u.protocol = 'https:';
     return u.href;
   } catch (_) {
     return null;
@@ -388,15 +966,8 @@ function __gdNgCleanMp3Url(raw) {
 }
 
 function __gdNgProxyMp3Url(mp3Url) {
-  try {
-    var u = new URL(mp3Url);
-    var host = u.hostname.toLowerCase();
-    if (host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com') {
-      u.hostname = 'ngfiles-proxy.b-cdn.net';
-      return u.href;
-    }
-  } catch (_) {}
-  return mp3Url;
+  // No custom Vercel proxy: use the normalized Newgrounds audio URL directly.
+  return String(mp3Url || '');
 }
 
 function __gdNgStoreSongInfo(text) {
@@ -583,6 +1154,16 @@ function __gdNgExtractMp3(html, songId) {
 async function __gdNgResolveSong(songId, forceRefresh) {
   __gdNgPruneCache();
 
+  // Song 467339 has a known-good legacy Newgrounds URL. Always wrap it
+  // in the normal Boomlings proxy URL; the resulting request still uses WISP.
+  if (String(songId) === '467339') {
+    var speedOfLightUrl = 'https://audio.ngfiles.com/467000/467339_At_the_Speed_of_Light_FINA.mp3?f1634992469';
+    var speedOfLightProxiedUrl = __gdNgProxyMp3Url(speedOfLightUrl);
+    __gdNgResolved.set('467339', speedOfLightProxiedUrl);
+    __gdNgResolvedAt.set('467339', Date.now());
+    return speedOfLightProxiedUrl;
+  }
+
   if (forceRefresh) {
     __gdNgInvalidateResolved(songId);
     __gdNgSongInfoLinks.delete(songId);
@@ -664,9 +1245,9 @@ window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 window.__gdNgSongNames = __gdNgSongNames;
 
-/* Direct browser-native fetch is the key transport fix. WISP stays intact for
-   all unrelated traffic, but Newgrounds song MP3s no longer go through its
-   broken TLS path. */
+/* Resolve Newgrounds song URLs through the Boomlings proxy, then send the
+   resulting request through the existing WISP transport. This keeps song
+   downloads on the same proxy/WISP route as the rest of the webport. */
 window.__gdWispFetch = async function(input, init, target) {
   var raw = String(
     target ||
@@ -691,80 +1272,34 @@ window.__gdWispFetch = async function(input, init, target) {
 
   try {
     var mp3Url = await __gdNgResolveSong(songId);
-    var nativeFetch = window.__gdNativeFetch;
-    if (typeof nativeFetch !== 'function') throw new Error('native browser fetch bridge unavailable');
-
     var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
-    console.log('[gd-ng-resolver] native-proxy download for song ' + songId + ' -> ' + mp3Url);
+    console.log('[gd-ng-resolver] proxy/WISP download for song ' + songId + ' -> ' + mp3Url);
 
-    /* Never pass the game's AbortSignal into the actual MP3 transport.
-       Downloads must be isolated from the shared WISP session. */
-    var cleanHeaders = new Headers();
-    try {
-      if (init && init.headers) {
-        var ih = new Headers(init.headers);
-        ih.forEach(function(v, k) { cleanHeaders.set(k, v); });
-      } else if (input && input.headers) {
-        var qh = new Headers(input.headers);
-        qh.forEach(function(v, k) { cleanHeaders.set(k, v); });
-      }
-    } catch (_) {}
-
-    var songController = new AbortController();
-    var songTimer = setTimeout(function() {
-      try { songController.abort(); } catch (_) {}
-    }, 60000);
-    try {
-      var firstResponse = null;
-      var firstError = null;
-
-      try {
-        firstResponse = await nativeFetch(mp3Url, {
-          method: method,
-          headers: cleanHeaders,
-          signal: songController.signal
-        });
-      } catch (error) {
-        if (init && init.signal && init.signal.aborted) throw error;
-        firstError = error;
-      }
-
-      if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
-        return firstResponse;
-      }
-
-      var firstStatus = firstResponse ? Number(firstResponse.status) || 0 : 0;
-      console.warn(
-        '[gd-ng-resolver] resolved MP3 failed for song ' + songId +
-        (firstError ? ': ' + firstError.message : ' with HTTP ' + firstStatus) +
-        '; refreshing once.'
-      );
-
-      __gdNgInvalidateSongUrl(songId);
-      mp3Url = await __gdNgResolveSong(songId, true);
-
-      firstResponse = await nativeFetch(mp3Url, {
-        method: method,
-        headers: cleanHeaders,
-        signal: songController.signal
-      });
-
-      if (!firstResponse || firstResponse.status >= 400) {
-        throw new Error(
-          'Refreshed Newgrounds MP3 returned HTTP ' +
-          String(firstResponse && firstResponse.status || 0)
-        );
-      }
-
-      return firstResponse;
-    } finally {
-      clearTimeout(songTimer);
+    var response = await __gdNgWispWithSongCapture.call(this, replacementInput, init, mp3Url);
+    if (response && response.status !== 403 && response.status !== 404) {
+      return response;
     }
+
+    console.warn(
+      '[gd-ng-resolver] proxied WISP MP3 failed for song ' + songId +
+      ' with HTTP ' + String(response && response.status || 0) +
+      '; refreshing once.'
+    );
+
+    __gdNgInvalidateSongUrl(songId);
+    mp3Url = await __gdNgResolveSong(songId, true);
+    replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
+    response = await __gdNgWispWithSongCapture.call(this, replacementInput, init, mp3Url);
+
+    if (!response || response.status >= 400) {
+      throw new Error(
+        'Refreshed proxied WISP MP3 returned HTTP ' +
+        String(response && response.status || 0)
+      );
+    }
+    return response;
   } catch (error) {
-    /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
-       failed song must never poison the shared WISP session used by online
-       features. */
-    if (wispDebug()) wispDiag('[gd-ng-resolver] native-proxy download failed for song ' + songId + '; WISP fallback intentionally disabled:', error);
+    if (wispDebug()) wispDiag('[gd-ng-resolver] proxy/WISP download failed for song ' + songId + ':', error);
     throw error;
   }
 };
@@ -1128,7 +1663,13 @@ ensureTimer();
       }
     }
   }
+  function isMenuTextControl(target) {
+    if (!target || !menu || !menu.contains(target)) return false;
+    return !!target.closest('input, textarea, select, [contenteditable="true"]');
+  }
   function keydown(event) {
+    // Let native form controls receive normal keyboard input while the menu is open.
+    if (menuOpen && isMenuTextControl(event.target)) return;
     if (blockedUntilUp[event.code]) {
       stopKeyEvent(event);
       return;
@@ -1162,6 +1703,7 @@ ensureTimer();
     if (event.code) activeKeys[event.code] = { key: event.key, code: event.code };
   }
   function keyup(event) {
+    if (menuOpen && isMenuTextControl(event.target)) return;
     if (menuOpen || blockedUntilUp[event.code]) {
       stopKeyEvent(event);
       delete blockedUntilUp[event.code];
@@ -1170,6 +1712,7 @@ ensureTimer();
     delete activeKeys[event.code];
   }
   function keypress(event) {
+    if (menuOpen && isMenuTextControl(event.target)) return;
     if (menuOpen) stopKeyEvent(event);
   }
   window.addEventListener('keydown', keydown, true);
@@ -1644,8 +2187,9 @@ ensureTimer();
   }
   function buildMenu() {
     var style = document.createElement('style');
-    style.textContent = '#gdUtilityMenu{position:fixed;top:clamp(6px,1.4vmin,14px);right:clamp(6px,1.4vmin,14px);z-index:70;width:min(22.5em,calc(100vw - 2em));max-height:calc(100vh - 2em);max-height:calc(100dvh - 2em);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:1.15em;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:.67em;box-shadow:0 .67em 2.33em #0009;color:#ddd;font:clamp(7px,2.8vmin,12px)/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 .83em;color:#eee;font:1em monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:.5em}#gdUtilityMenu button{width:100%;padding:.58em .75em;border:1px solid #38383e;border-radius:.42em;background:#1b1b20;color:#ddd;text-align:left;font:inherit;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:.75em;color:#85858c;font-size:.83em}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:.92em}#gdMenuStatus:not(:empty){margin-top:.67em}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
+    style.textContent = '#gdUtilityMenu{position:fixed;top:clamp(6px,1.4vmin,14px);right:clamp(6px,1.4vmin,14px);z-index:70;width:min(96vw,1400px);left:50%;right:auto;transform:translateX(-50%);max-height:calc(100vh - 2em);max-height:calc(100dvh - 2em);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:1.15em;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:.67em;box-shadow:0 .67em 2.33em #0009;color:#ddd;font:clamp(7px,2.8vmin,12px)/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 .83em;color:#eee;font:1em monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:.5em}#gdUtilityMenu button{width:100%;padding:.58em .75em;border:1px solid #38383e;border-radius:.42em;background:#1b1b20;color:#ddd;text-align:left;font:inherit;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:.75em;color:#85858c;font-size:.83em}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:.92em}#gdMenuStatus:not(:empty){margin-top:.67em}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
     style.textContent += '#gdUtilityMenu button[aria-pressed="true"]{background:#292930;border-color:#777;color:#fff}';
+    style.textContent += '#gdUtilityMenu .gdMenuButtons[hidden]{display:none}#gdWispManager[hidden]{display:none}#gdWispManager{margin-top:.8em;width:100%;box-sizing:border-box}#gdWispManager .gdWispTop{display:flex;gap:.5em;align-items:center;margin-bottom:.65em}#gdWispManager .gdWispSelectBar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5em;margin-bottom:.75em}#gdWispManager select{min-width:0;width:100%;box-sizing:border-box;padding:.62em .7em;border:1px solid #45454d;border-radius:.4em;background:#101014;color:#eee;font:inherit}#gdWispManager .gdWispSelectBar button{width:auto;min-width:8em;text-align:center;background:#263b2b;border-color:#45684b}#gdWispManager .gdWispSelectBar button:hover{background:#31513a}#gdWispManager input{min-width:0;flex:1;width:100%;box-sizing:border-box;padding:.62em .7em;border:1px solid #45454d;border-radius:.4em;background:#101014;color:#eee;font:inherit}#gdWispManager .gdWispList{display:grid;gap:.35em;max-height:min(55vh,480px);overflow:auto;padding-right:.15em}#gdWispManager .gdWispRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4em;align-items:center;padding:.42em;border:1px solid #33333a;border-radius:.4em;background:#141418}#gdWispManager .gdWispUrl{overflow-wrap:anywhere;word-break:break-all;font-size:.88em;color:#ddd}#gdWispManager .gdWispActions{display:flex;gap:.2em;align-items:center}#gdWispManager .gdWispActions button{width:auto;padding:.38em .48em;text-align:center}#gdWispManager .gdWispActions button[data-wisp-action="remove"]{color:#ffaaaa}#gdWispManager .gdWispFooter{display:flex;gap:.5em;margin-top:.65em}#gdWispManager .gdWispFooter button{flex:1;text-align:center}#gdWispManager .gdWispNote{color:#92929a;font-size:.82em;margin:.45em 0}#gdWispManager .gdWispCount{color:#b9d8b9;font-size:.85em;margin:.35em 0}';
     document.head.appendChild(style);
     menu = document.createElement('section');
     menu.id = 'gdUtilityMenu';
@@ -1663,6 +2207,7 @@ ensureTimer();
       '<button type="button" data-action="cache">Clear cache</button>' +
       '<button type="button" data-action="clear-songs">Clear songs</button>' +
       '<button type="button" data-action="report-bug">Report bug</button>' +
+      '<button type="button" data-action="edit-wisps">Edit Wisps</button>' +
       '<button type="button" data-action="antialiasing" aria-pressed="' +
         (antialiasingEnabled ? 'true' : 'false') + '">Antialiasing: ' +
         (antialiasingEnabled ? 'On' : 'Off') + '</button>' +
@@ -1671,7 +2216,15 @@ ensureTimer();
       '<button type="button" data-action="resolution" data-resolution="high">Resolution: High</button>' +
       '</div><div id="gdMenuHint">Tab or Esc to close</div>' +
       '<div id="gdMenuStatus" role="status" aria-live="polite"></div>' +
-      '<input id="gdMenuFile" type="file" accept="application/json,.json">';
+      '<input id="gdMenuFile" type="file" accept="application/json,.json">' +
+      '<section id="gdWispManager" hidden aria-label="Edit Wisp servers">' +
+        '<div class="gdWispSelectBar"><select id="gdWispSelect" aria-label="Choose Wisp server"></select><button type="button" data-wisp-action="select">Select</button></div>' +
+        '<div class="gdWispTop"><input id="gdWispNewUrl" type="url" inputmode="url" placeholder="wss://your-wisp.example/wisp/"><button type="button" data-wisp-action="add" style="width:auto;text-align:center">Add</button></div>' +
+        '<div class="gdWispNote">Order is the connection priority. Changes are saved on this device and restored on reload. If the saved list is empty or cleared, the full default list is restored.</div>' +
+        '<div class="gdWispCount" id="gdWispCount"></div>' +
+        '<div class="gdWispList" id="gdWispList"></div>' +
+        '<div class="gdWispFooter"><button type="button" data-wisp-action="back">Back to settings</button></div>' +
+      '</section>';
     menu.querySelectorAll('button[data-resolution]').forEach(function (button) {
       var selected = button.getAttribute('data-resolution') === activeResolution;
       button.setAttribute('data-current', selected ? 'true' : 'false');
@@ -1683,11 +2236,133 @@ ensureTimer();
     title.textContent = 'Tools Menu';
     menu.insertBefore(title, menu.firstChild);
     document.body.insertBefore(menu, document.body.firstChild);
+    var wispManager = menu.querySelector('#gdWispManager');
+    var wispListNode = menu.querySelector('#gdWispList');
+    var wispCountNode = menu.querySelector('#gdWispCount');
+    function currentWispList() {
+      return (window.__gdWispPool || []).slice();
+    }
+    function renderWispList() {
+      var items = currentWispList();
+      var selectNode = menu.querySelector('#gdWispSelect');
+      var previousSelection = selectNode.value;
+      selectNode.textContent = '';
+      items.forEach(function (url, index) {
+        var option = document.createElement('option');
+        option.value = url;
+        option.textContent = (index + 1) + '. ' + url;
+        selectNode.appendChild(option);
+      });
+      if (items.indexOf(previousSelection) >= 0) selectNode.value = previousSelection;
+      wispListNode.textContent = '';
+      wispCountNode.textContent = items.length + ' Wisp server' + (items.length === 1 ? '' : 's');
+      items.forEach(function (url, index) {
+        var row = document.createElement('div');
+        row.className = 'gdWispRow';
+        var label = document.createElement('div');
+        label.className = 'gdWispUrl';
+        label.textContent = (index + 1) + '. ' + url;
+        label.title = url;
+        var actions = document.createElement('div');
+        actions.className = 'gdWispActions';
+        function actionButton(action, text, title, disabled) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('data-wisp-action', action);
+          b.setAttribute('data-index', String(index));
+          b.textContent = text;
+          b.title = title;
+          b.setAttribute('aria-label', title + ': ' + url);
+          b.disabled = !!disabled;
+          return b;
+        }
+        actions.appendChild(actionButton('up', '↑', 'Move up', index === 0));
+        actions.appendChild(actionButton('down', '↓', 'Move down', index === items.length - 1));
+        actions.appendChild(actionButton('edit', 'Edit', 'Edit address', false));
+        actions.appendChild(actionButton('remove', '×', 'Remove server', items.length <= 1));
+        row.appendChild(label);
+        row.appendChild(actions);
+        wispListNode.appendChild(row);
+      });
+    }
+    function updateWispList(next) {
+      if (typeof window.__gdSetWispPool !== 'function')
+        throw new Error('Wisp manager is not available.');
+      window.__gdSetWispPool(next);
+      renderWispList();
+      setStatus('Wisp list saved on this device.');
+    }
+    function showWispManager(show) {
+      menu.querySelector('.gdMenuButtons').hidden = !!show;
+      menu.querySelector('#gdMenuHint').hidden = !!show;
+      menu.querySelector('#gdMenuStatus').hidden = !!show;
+      menu.querySelector('#gdMenuTitle').textContent = show ? 'Edit Wisps' : 'Tools Menu';
+      wispManager.hidden = !show;
+      if (show) {
+        renderWispList();
+        menu.querySelector('#gdWispNewUrl').focus();
+      }
+    }
+    wispManager.addEventListener('click', function (event) {
+      var control = event.target.closest('button[data-wisp-action]');
+      if (!control) return;
+      var action = control.getAttribute('data-wisp-action');
+      var index = Number(control.getAttribute('data-index'));
+      var items = currentWispList();
+      try {
+        if (action === 'back') {
+          showWispManager(false);
+        } else if (action === 'select') {
+          var selectedUrl = menu.querySelector('#gdWispSelect').value;
+          var selectedIndex = items.indexOf(selectedUrl);
+          if (selectedIndex < 0) { setStatus('Choose a Wisp server first.', true); return; }
+          if (selectedIndex > 0) {
+            items.splice(selectedIndex, 1);
+            items.unshift(selectedUrl);
+            updateWispList(items);
+            setStatus('Selected Wisp moved to #1 connection priority.');
+          } else {
+            setStatus('This Wisp is already #1 connection priority.');
+          }
+        } else if (action === 'add') {
+          var field = menu.querySelector('#gdWispNewUrl');
+          var value = field.value.trim();
+          if (!value) { setStatus('Enter a Wisp WebSocket address.', true); return; }
+          if (items.indexOf(value) >= 0) { setStatus('That Wisp is already in the list.', true); return; }
+          items.push(value);
+          updateWispList(items);
+          field.value = '';
+        } else if (action === 'remove') {
+          if (items.length <= 1) return;
+          items.splice(index, 1);
+          updateWispList(items);
+        } else if (action === 'up' || action === 'down') {
+          var target = action === 'up' ? index - 1 : index + 1;
+          if (target < 0 || target >= items.length) return;
+          var swap = items[index]; items[index] = items[target]; items[target] = swap;
+          updateWispList(items);
+        } else if (action === 'edit') {
+          var edited = prompt('Edit Wisp WebSocket address:', items[index]);
+          if (edited === null) return;
+          edited = edited.trim();
+          if (!edited) { setStatus('Wisp address cannot be empty.', true); return; }
+          if (items.indexOf(edited) >= 0 && edited !== items[index]) {
+            setStatus('That Wisp is already in the list.', true); return;
+          }
+          items[index] = edited;
+          updateWispList(items);
+        }
+      } catch (error) {
+        setStatus(error && error.message ? error.message : 'Could not update the Wisp list.', true);
+      }
+    });
     menu.addEventListener('click', function (event) {
       var button = event.target.closest('button[data-action]');
       if (!button || busy) return;
       var action = button.getAttribute('data-action');
-      if (action === 'export') {
+      if (action === 'edit-wisps') {
+        showWispManager(true);
+      } else if (action === 'export') {
         setBusy(true);
         exportProgress().then(function () { setStatus('Exported.'); })
           .catch(function () { setStatus('Could not export progress.', true); })
@@ -4068,7 +4743,8 @@ var tips=[
 {text:'Only one button required to crash'},
 {text:'Play, Crash, Rage, Quit, Repeat'},
 {text:'What if the spikes are the good guys?'},
-{text:'Press Save progress in the Tab menu to force a save.'}
+{text:'Press Save progress in the Tab menu to force a save.'},
+{text:'Sterwick Was Here'}
 ];
 var previousTip=-1;
 var tipHovered=false;
