@@ -137,7 +137,7 @@ function destinationFromUrl(value) {
   var parsed = new URL(String(value));
   var parts = decodeURIComponent(parsed.pathname).split('/').filter(Boolean);
   var target = parts.length ? parts[parts.length - 1] : '';
-  var match = /^([a-z0-9.-]+):(\\d+)$/i.exec(target);
+  var match = /^([a-z0-9.-]+):(\d+)$/i.exec(target);
   if (!match) throw new Error('Unsupported gdserver TCP destination: ' + target);
   var host = match[1].toLowerCase();
   var port = Number(match[2]);
@@ -185,7 +185,9 @@ class GDRelayWebSocket extends EventTarget {
       var destination = destinationFromUrl(this.url);
       sessionCounter = (sessionCounter + 1) % 100000;
       var suffix = String(sessionCounter).padStart(5, '0');
-      var random = new Uint32Array(1);\n      try { crypto.getRandomValues(random); } catch (_) { random[0] = Math.floor(Math.random() * 4294967295); }\n      this._sessionId = String(Date.now()) + String(random[0]).padStart(10, '0') + suffix;
+      var random = new Uint32Array(1);
+      try { crypto.getRandomValues(random); } catch (_) { random[0] = Math.floor(Math.random() * 4294967295); }
+      this._sessionId = String(Date.now()) + String(random[0]).padStart(10, '0') + suffix;
       this._host = destination.host;
       this._port = destination.port;
       this._destination = destination.host + '#raw.tcp.' + destination.port + '.' + this._sessionId;
