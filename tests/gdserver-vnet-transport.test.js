@@ -131,7 +131,7 @@ test('ambiguous VNET failures are not replayed through WISP or the XHR Worker fa
 });
 
 test('a new eligible online request retries VNET after an earlier failure', () => {
-  assert.match(onlineScript, /if\(relayEligible\)\{window\.__gdRelayDisabled=false;try\{var relayClient=await getRelayClient\(\)/);
+  assert.match(onlineScript, /if\(relayEligible\)\{window\.__gdRelayDisabled=false;var relayPayloadCount=Number\(window\.__gdVnetPayloadCount\)\|\|0;try\{var relayClient=await getRelayClient\(\)/);
   assert.doesNotMatch(onlineScript, /relayDisabled/);
   assert.match(onlineScript, /relayClientPromise=null;window\.__gdRelayClient=null;window\.__gdRelayFailureReason=/);
 });
