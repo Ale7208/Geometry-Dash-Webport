@@ -107,6 +107,28 @@ test('explicit relay rejection HTTP 530 is safe for WISP fallback, unlike upstre
   }
 });
 
+test('a later HTTP 530 cannot replay bytes already accepted by VNET', async (t) => {
+  let calls = 0;
+  const Transport = loadTransport(async () => {
+    calls++;
+    if (calls === 1) return new Response(new Uint8Array(0), { status: 200 });
+    return new Response('edge failure', { status: 530 });
+  });
+  const win = Transport.__testWindow;
+  win.__gdVnetActiveRequestByHost['www.boomlings.com'] = 77;
+  const socket = new Transport('wss://gdserver.chedar.dev/ws/www.boomlings.com:443');
+  t.after(() => socket.close());
+  await waitForEvent(socket, 'open');
+  const failed = waitForEvent(socket, 'error');
+  socket.send(Uint8Array.of(7, 7));
+  await failed;
+  const state = win.__gdVnetHostState['www.boomlings.com'];
+  assert.equal(state.acceptedRequestId, 77);
+  assert.equal(state.lastFailure.requestId, 77);
+  assert.equal(state.lastFailure.status, 530);
+  assert.equal(state.lastFailure.retrySafe, false);
+});
+
 test('VNET adapter accepts all configured Geometry Dash, Geode and Newgrounds TLS hosts', async (t) => {
   const hosts = [
     'www.boomlings.com', 'api.geode-sdk.org', 'www.newgrounds.com',
