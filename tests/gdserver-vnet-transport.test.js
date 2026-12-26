@@ -191,13 +191,14 @@ test('HTTP responses from WISP do not cool down shared endpoints', () => {
 });
 
 function loadOnlineManager(options = {}) {
-  const counters = { relayInit: 0, relayFetch: 0, wispInit: 0, wispFetch: 0, wispScriptLoads: 0 };
+  const counters = { healthChecks: 0, relayInit: 0, relayFetch: 0, wispInit: 0, wispFetch: 0, wispScriptLoads: 0 };
   const window = {
     __gdVnetHostState: Object.create(null),
     __gdVnetActiveRequestByHost: Object.create(null),
     __gdRelayAllowedHost: host => host === 'boomlings.com' || host.endsWith('.boomlings.com') || host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com',
     __gdWispXhrProxyFallback: async () => new Response('worker fallback', { status: 200 }),
-    GDRelayWebSocket: function GDRelayWebSocket() {}
+    GDRelayWebSocket: function GDRelayWebSocket() {},
+    __gdVnetNativeFetch: async () => { counters.healthChecks++; return new Response('health', { status: options.healthStatus === undefined ? 200 : options.healthStatus }); }
   };
   class RelayClient {
     constructor(config) {
@@ -278,6 +279,21 @@ function loadOnlineManager(options = {}) {
   return { window, counters, RelayClient, WispClient, relayNamespace };
 }
 
+test('gdserver health is checked on every new eligible request', async () => {
+  const h = loadOnlineManager({ healthStatus: 530 });
+  for (let i = 0; i < 2; i++) {
+    const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search ' + i
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'WISP ok');
+  }
+  assert.equal(h.counters.healthChecks, 2);
+  assert.equal(h.counters.relayInit, 0);
+  assert.equal(h.counters.relayFetch, 0);
+  assert.equal(h.counters.wispFetch, 2);
+});
+
 test('HTTP 530 relay rejection falls back to an isolated WISP libcurl instance', async () => {
   const h = loadOnlineManager({ relayMode: 'safe-530' });
   const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
@@ -285,6 +301,7 @@ test('HTTP 530 relay rejection falls back to an isolated WISP libcurl instance',
   });
   assert.equal(response.status, 200);
   assert.equal(await response.text(), 'WISP ok');
+  assert.equal(h.counters.healthChecks, 1);
   assert.equal(h.counters.relayFetch, 1);
   assert.equal(h.counters.wispFetch, 1);
   assert.equal(h.counters.wispScriptLoads, 1);
@@ -360,6 +377,7 @@ test('a failed submitted WISP POST is not replayed to another endpoint', async (
 });
 
 test('safe VNET initialization or relay rejection can fall back, but confirmed submission cannot replay', () => {
+  assert.match(onlineScript, /checkRelayHealth\(\)/);
   assert.match(onlineScript, /VNET initialization failed before submission; using WISP/);
   assert.match(onlineScript, /rejected=failure&&failure\.requestId===requestId&&failure\.retrySafe===true/);
   assert.match(onlineScript, /if\(submitted&&!rejected\)markNoReplay\(re\)/);
