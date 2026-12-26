@@ -311,7 +311,7 @@ class GDRelayWebSocket extends EventTarget {
         if (!response.ok) {
           var detail = await response.text().catch(() => '');
           if (this._activeRequestId != null) state.lastFailure = {
-            requestId:this._activeRequestId,status:Number(response.status)||0,retrySafe:retrySafeRelayStatus(response.status)
+            requestId:this._activeRequestId,status:Number(response.status)||0,retrySafe:retrySafeRelayStatus(response.status)&&state.acceptedRequestId!==this._activeRequestId
           };
           throw new Error('gdserver /vnet returned HTTP ' + response.status + (detail ? ': ' + detail.slice(0,240) : ''));
         }
