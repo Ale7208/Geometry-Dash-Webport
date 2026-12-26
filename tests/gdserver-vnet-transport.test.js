@@ -288,7 +288,7 @@ function loadOnlineManager(options = {}) {
         stream_response() {},
         fetch: async (url, init = {}) => {
           counters.relayFetch++;
-          counters.relayRequests.push({ url, headers: init.headers || {} });
+          counters.relayRequests.push({ url, headers: Object.assign({}, init.headers || {}) });
           const host = new URL(url).hostname;
           const requestId = window.__gdVnetActiveRequestByHost[host];
           const state = window.__gdVnetHostState[host] || (window.__gdVnetHostState[host] = {});
@@ -324,7 +324,7 @@ function loadOnlineManager(options = {}) {
         create_request: () => 1,
         stream_response() {},
         fetch: async (url, init) => {
-          counters.wispRequests.push({ url, headers: init.headers || {} });
+          counters.wispRequests.push({ url, headers: Object.assign({}, init.headers || {}) });
           const parsed = new URL(url);
           if (options.wispMode === 'redirect-loop') return new Response('redirect', { status: 302, headers: { Location: url } });
           if (options.wispMode === 'redirect-cross-origin' && parsed.hostname === 'www.boomlings.com') return new Response('redirect', { status: 302, headers: { Location: 'https://audio.ngfiles.com/song.mp3' } });
@@ -563,7 +563,7 @@ test('WISP redirect loops terminate after the independent redirect limit', async
     h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', { method: 'GET' }),
     error => h.window.__gdWispIsNoReplay(error)
   );
-  assert.equal(h.counters.wispFetch, 6);
+  assert.equal(h.counters.wispRequests.length, 6);
 });
 
 test('Worker HTTP errors for mutations are returned without submitting the mutation again through WISP', async () => {
