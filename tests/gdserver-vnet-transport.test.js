@@ -593,6 +593,7 @@ test('VNET cross-origin redirects remove caller credentials', async () => {
     method: 'GET', headers: { Authorization: 'Bearer test-token' }
   });
   assert.equal(response.status, 200);
+  if (response.body) await response.body.cancel();
   assert.equal(h.counters.relayRequests.length, 2);
   assert.equal(h.counters.relayRequests[0].headers.Authorization, 'Bearer test-token');
   assert.equal(Object.keys(h.counters.relayRequests[1].headers).some(key => key.toLowerCase() === 'authorization'), false);
@@ -604,7 +605,29 @@ test('WISP cross-origin redirects remove caller credentials', async () => {
     method: 'GET', headers: { Authorization: 'Bearer test-token' }
   });
   assert.equal(response.status, 200);
+  if (response.body) await response.body.cancel();
   assert.equal(h.counters.wispRequests.length, 2);
   assert.equal(h.counters.wispRequests[0].headers.Authorization, 'Bearer test-token');
   assert.equal(Object.keys(h.counters.wispRequests[1].headers).some(key => key.toLowerCase() === 'authorization'), false);
+});
+
+test('VNET adapter marks payload delivery pending before the relay POST settles', async (t) => {
+  let markStarted;
+  let finishRequest;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const pending = new Promise(resolve => { finishRequest = resolve; });
+  const Transport = loadTransport(async () => {
+    markStarted();
+    await pending;
+    return new Response(new Uint8Array(0), { status: 200 });
+  });
+  const win = Transport.__testWindow;
+  win.__gdVnetActiveRequestByHost['www.boomlings.com'] = 303;
+  const socket = new Transport('wss://gdserver.chedar.dev/ws/www.boomlings.com:443');
+  t.after(() => socket.close());
+  await waitForEvent(socket, 'open');
+  socket.send(Uint8Array.of(3, 0, 3));
+  await started;
+  assert.equal(win.__gdVnetHostState['www.boomlings.com'].pendingRequestId, 303);
+  finishRequest();
 });
