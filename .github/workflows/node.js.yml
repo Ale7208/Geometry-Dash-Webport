@@ -97,3 +97,6 @@ jobs:
 
           print(f"JavaScript syntax check passed ({checked} checks).")
           PY
+
+      - name: Run mocked VNET transport tests
+        run: node --test tests/gdserver-vnet-transport.test.js
