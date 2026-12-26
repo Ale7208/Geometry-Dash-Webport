@@ -195,7 +195,7 @@ function loadOnlineManager(options = {}) {
   const window = {
     __gdVnetHostState: Object.create(null),
     __gdVnetActiveRequestByHost: Object.create(null),
-    __gdRelayAllowedHost: host => host === 'boomlings.com' || host.endsWith('.boomlings.com'),
+    __gdRelayAllowedHost: host => host === 'boomlings.com' || host.endsWith('.boomlings.com') || host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com',
     __gdWispXhrProxyFallback: async () => new Response('worker fallback', { status: 200 }),
     GDRelayWebSocket: function GDRelayWebSocket() {}
   };
@@ -219,6 +219,7 @@ function loadOnlineManager(options = {}) {
             throw new TypeError('simulated relay HTTP 502');
           }
           if (options.relayMode === 'origin-403') return new Response('origin forbidden', { status: 403 });
+          if (options.relayMode === 'truncated-mp3') return new Response(Uint8Array.of(1, 2, 3), { status: 200, headers: { 'Content-Length': '6' } });
           return new Response('relay ok', { status: 200 });
         }
       };
@@ -323,6 +324,28 @@ test('upstream HTTP 403 is returned without marking a WISP endpoint unhealthy', 
   assert.equal(response.status, 403);
   assert.equal(await response.text(), 'origin forbidden');
   assert.equal(h.counters.wispFetch, 1);
+});
+
+test('VNET preserves upstream HTTP 403 without switching transports', async () => {
+  const h = loadOnlineManager({ relayMode: 'origin-403' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level search'
+  });
+  assert.equal(response.status, 403);
+  assert.equal(await response.text(), 'origin forbidden');
+  assert.equal(h.counters.wispFetch, 0);
+});
+
+test('truncated Newgrounds MP3 body errors and is marked no-replay', async () => {
+  const h = loadOnlineManager({ relayMode: 'truncated-mp3' });
+  const response = await h.window.__gdWispFetch('https://audio.ngfiles.com/song.mp3', { method: 'GET' });
+  let bodyError;
+  await assert.rejects(response.arrayBuffer(), error => {
+    bodyError = error;
+    return h.window.__gdWispIsNoReplay(error);
+  });
+  assert.ok(bodyError);
+  assert.equal(h.counters.wispFetch, 0);
 });
 
 test('a failed submitted WISP POST is not replayed to another endpoint', async () => {
