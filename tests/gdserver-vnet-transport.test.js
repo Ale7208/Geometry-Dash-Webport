@@ -209,11 +209,12 @@ test('response-body timeout and Content-Length validation protect MP3 transfers'
 test('HTTP responses from WISP do not cool down shared endpoints', () => {
   const wispRequest = onlineScript.slice(onlineScript.indexOf('for(var hop=0;hop<WISP_POOL.length;hop++)'), onlineScript.indexOf('if(workerResponse)return workerResponse'));
   assert.doesNotMatch(wispRequest, /markBad\(idx,.*status|markBad\(idx,wait/);
-  assert.match(wispRequest, /if\(m!=='GET'&&m!=='HEAD'\)\{markNoReplay\(we\);throw we;\}/);
+  assert.match(wispRequest, /probeWispRoute\(info,u,h,signal\)/);
+  assert.match(wispRequest, /if\(m!=='GET'&&m!=='HEAD'\)\{/);
 });
 
 function loadOnlineManager(options = {}) {
-  const counters = { healthChecks: 0, relayInit: 0, relayFetch: 0, wispInit: 0, wispFetch: 0, wispScriptLoads: 0 };
+  const counters = { healthChecks: 0, relayInit: 0, relayFetch: 0, wispInit: 0, wispProbe: 0, wispFetch: 0, wispScriptLoads: 0 };
   const window = {
     __gdVnetHostState: Object.create(null),
     __gdVnetActiveRequestByHost: Object.create(null),
@@ -258,7 +259,15 @@ function loadOnlineManager(options = {}) {
       this.config = config;
       this.ready = false;
       this.session = {
-        fetch: async () => {
+        fetch: async (url, init) => {
+          const parsed = new URL(url);
+          if (parsed.pathname === '/' && init.method === 'GET') {
+            counters.wispProbe++;
+            if (options.wispMode === 'first-probe-fail' && config.wisp === 'wss://cyberacademy.forwarder-soft.com/wisp/') {
+              throw new TypeError('simulated first WISP route failure');
+            }
+            return new Response('probe', { status: 404 });
+          }
           counters.wispFetch++;
           if (options.wispMode === 'network-error') throw new TypeError('simulated WISP network failure');
           if (options.wispMode === 'origin-403') return new Response('origin forbidden', { status: 403 });
@@ -313,6 +322,7 @@ test('gdserver health is checked on every new eligible request', async () => {
   assert.equal(h.counters.healthChecks, 2);
   assert.equal(h.counters.relayInit, 0);
   assert.equal(h.counters.relayFetch, 0);
+  assert.equal(h.counters.wispProbe, 1, 'the successful route probe is cached briefly for this origin');
   assert.equal(h.counters.wispFetch, 2);
 });
 
@@ -325,6 +335,7 @@ test('HTTP 530 relay rejection falls back to an isolated WISP libcurl instance',
   assert.equal(await response.text(), 'WISP ok');
   assert.equal(h.counters.healthChecks, 1);
   assert.equal(h.counters.relayFetch, 1);
+  assert.equal(h.counters.wispProbe, 1);
   assert.equal(h.counters.wispFetch, 1);
   assert.equal(h.counters.wispScriptLoads, 1);
   assert.notEqual(h.RelayClient, h.WispClient);
@@ -385,6 +396,18 @@ test('truncated Newgrounds MP3 body errors and is marked no-replay', async () =>
   });
   assert.ok(bodyError);
   assert.equal(h.counters.wispFetch, 0);
+});
+
+test('WISP preflight skips a dead endpoint before submitting the game POST', async () => {
+  const h = loadOnlineManager({ relayMode: 'init-fail', wispMode: 'first-probe-fail' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level search'
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'WISP ok');
+  assert.equal(h.counters.wispProbe, 2);
+  assert.equal(h.counters.wispFetch, 1);
+  assert.equal(h.window.__gdWispWispURL, 'wss://us-east.wisp.q13x.com/');
 });
 
 test('a failed submitted WISP POST is not replayed to another endpoint', async () => {
