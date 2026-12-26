@@ -131,7 +131,7 @@ test('VNET adapter accepts all configured Geometry Dash, Geode and Newgrounds TL
     assert.equal(request.url, 'https://gdserver.chedar.dev/vnet');
     assert.equal(request.init.headers['X-Vnet-Port'], '443');
     assert.ok(request.init.headers['X-Vnet-Host'].startsWith(host + '#raw.tcp.443.'));
-    assert.equal(win.__gdVnetHostState[host].acceptedRequestId, index + 1);
+    assert.equal(win.__gdVnetHostState[host].payloadCount, 1);
   }
 });
 
@@ -310,6 +310,7 @@ test('VNET initialization failure safely enters WISP fallback', async () => {
     method: 'POST', body: 'level search'
   });
   assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'WISP ok');
   assert.equal(h.counters.relayFetch, 0);
   assert.equal(h.counters.wispFetch, 1);
 });
@@ -339,5 +340,5 @@ test('safe VNET initialization or relay rejection can fall back, but confirmed s
   assert.match(onlineScript, /VNET initialization failed before submission; using WISP/);
   assert.match(onlineScript, /rejected=failure&&failure\.requestId===requestId&&failure\.retrySafe===true/);
   assert.match(onlineScript, /if\(submitted&&!rejected\)markNoReplay\(re\)/);
-  assert.match(onlineScript, /gdserver VNET transport ready/);
+  assert.match(onlineScript, /createRelayClient\(\)/);
 });
