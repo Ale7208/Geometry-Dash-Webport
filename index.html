@@ -452,9 +452,45 @@ async function checkRelayHealth(){
 function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;Object.keys(wispProbeUntil).forEach(function(key){if(key.indexOf(String(idx)+'|')===0)delete wispProbeUntil[key];});wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
 async function probeWispRoute(info,u,h,signal){var key=info.index+'|'+u.origin;if((wispProbeUntil[key]||0)>Date.now())return;var probeUrl=new URL('/',u);var response=await wispSessionFetch(info.client,probeUrl,'GET',undefined,h,signal);if(response.body)try{await response.body.cancel();}catch(e){}wispProbeUntil[key]=Date.now()+30000;}
 function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
-async function createRelayClient(){if(typeof RelayLibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');if(typeof window.GDRelayWebSocket!=='function')throw new Error('gdserver VNET transport unavailable');var c=new RelayLibcurlClient({wisp:RELAY_WS_URL,websocket:RELAY_WS_URL,transport:window.GDRelayWebSocket,connections:[60,50,1]});await timeout(c.init(),20000,'gdserver VNET initialization');if(!c.ready)throw new Error('gdserver VNET transport is not ready');window.__gdRelayClient=c;window.__gdRelayAvailable=true;wispDiag('[gd-relay] VNET transport ready:',RELAY_WS_URL);return c;}
+function patchLibcurlTransferErrors(client){
+ var session=client&&client.session;
+ if(!session||typeof session.create_request!=='function'||typeof session.stream_response!=='function')throw new Error('libcurl session does not expose the expected streaming API');
+ if(session.__gdTransferErrorsPatched)return;
+ session.stream_response=function(url,headersCallback,endCallback,abortSignal){
+  var streamController,aborted=false,headersReceived=false,abortHandler=null;
+  var stream=new ReadableStream({start:function(controller){streamController=controller;}});
+  function cleanup(){if(abortSignal&&abortHandler)abortSignal.removeEventListener('abort',abortHandler);abortHandler=null;}
+  function realEndCallback(error){
+   if(!headersReceived&&error===0){headersReceived=true;headersCallback(stream);}
+   cleanup();
+   try{
+    if(error>0)streamController.error(new TypeError('libcurl transfer failed with error code '+error));
+    else streamController.close();
+   }catch(e){}
+   endCallback(error);
+  }
+  if(typeof AbortSignal!=='undefined'&&abortSignal instanceof AbortSignal){
+   abortHandler=function(){
+    if(aborted)return;
+    aborted=true;
+    if(headersReceived)try{streamController.error(abortSignal.reason||new DOMException('The operation was aborted.','AbortError'));}catch(e){}
+    realEndCallback(-1);
+   };
+   if(abortSignal.aborted)abortHandler();
+   else abortSignal.addEventListener('abort',abortHandler,{once:true});
+  }
+  function realDataCallback(newData){
+   if(!headersReceived){headersReceived=true;headersCallback(stream);}
+   try{streamController.enqueue(newData);}
+   catch(e){if(aborted)return;aborted=true;cleanup();if(e instanceof TypeError)endCallback(-1);else throw e;}
+  }
+  return this.create_request(url,realDataCallback,realEndCallback,function(){});
+ };
+ Object.defineProperty(session,'__gdTransferErrorsPatched',{value:true});
+}
+async function createRelayClient(){if(typeof RelayLibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');if(typeof window.GDRelayWebSocket!=='function')throw new Error('gdserver VNET transport unavailable');var c=new RelayLibcurlClient({wisp:RELAY_WS_URL,websocket:RELAY_WS_URL,transport:window.GDRelayWebSocket,connections:[60,50,1]});await timeout(c.init(),20000,'gdserver VNET initialization');patchLibcurlTransferErrors(c);if(!c.ready)throw new Error('gdserver VNET transport is not ready');window.__gdRelayClient=c;window.__gdRelayAvailable=true;wispDiag('[gd-relay] VNET transport ready:',RELAY_WS_URL);return c;}
 async function getRelayClient(){if(!relayClientPromise)relayClientPromise=createRelayClient().catch(function(e){relayClientPromise=null;throw e;});return relayClientPromise;}
-async function createClient(idx){var Ctor=await loadWispLibcurlClient(),url=WISP_POOL[idx],c=new Ctor({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
+async function createClient(idx){var Ctor=await loadWispLibcurlClient(),url=WISP_POOL[idx],c=new Ctor({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');patchLibcurlTransferErrors(c);if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
 async function getClient(forceNext){
  var idx=nextWispIndex(!!forceNext);if(idx<0)throw new Error('all WISP endpoints are temporarily cooling down');currentWispIndex=idx;window.__gdWispWispURL=WISP_POOL[idx];window.__gdWispURL=WISP_POOL[idx];
  var p=clientPromises[idx];if(!p)p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});
