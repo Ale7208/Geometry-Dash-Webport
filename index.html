@@ -132,6 +132,10 @@ try{var sc400Observer=new MutationObserver(function(ms){ms.forEach(function(m){v
 if (window.GDRelayWebSocket) return;
 var nativeFetch = window.fetch.bind(window);
 var RELAY_URL = 'https://gdserver.chedar.dev/vnet';
+window.__gdVnetHostState = window.__gdVnetHostState || Object.create(null);
+window.__gdVnetActiveRequestByHost = window.__gdVnetActiveRequestByHost || Object.create(null);
+function relayHostState(host) { host=String(host||'').toLowerCase(); return window.__gdVnetHostState[host] || (window.__gdVnetHostState[host]={payloadCount:0,acceptedRequestId:null,lastFailure:null}); }
+function retrySafeRelayStatus(status) { return [400,403,404,410,413,429,530].indexOf(Number(status))>=0; }
 var sessionCounter = 0;
 var RELAY_HOSTS = [
   'www.boomlings.com', 'boomlings.com', 'robtopgames.org',
@@ -197,6 +201,7 @@ class GDRelayWebSocket extends EventTarget {
     this._wake = null;
     this._wakeTimer = null;
     this._idleDelay = 40;
+    this._activeRequestId = null;
     try {
       var destination = destinationFromUrl(this.url);
       sessionCounter = (sessionCounter + 1) % 100000;
@@ -284,34 +289,43 @@ class GDRelayWebSocket extends EventTarget {
     try {
       while (!this._closed && this.readyState === this.OPEN) {
         var payload = this._take(1024 * 1024);
+        var hostKey = this._host.toLowerCase();
+        var state = relayHostState(hostKey);
+        var activeRequestId = window.__gdVnetActiveRequestByHost[hostKey];
+        if (payload.byteLength && activeRequestId != null) this._activeRequestId = activeRequestId;
         var controller = new AbortController();
         this._controller = controller;
-        if (payload.byteLength) window.__gdVnetPayloadCount = (Number(window.__gdVnetPayloadCount) || 0) + 1;
-        var response = await nativeFetch(RELAY_URL, {
-          method: 'POST',
-          mode: 'cors',
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Vnet-Host': this._destination,
-            'X-Vnet-Port': String(this._port)
-          },
-          body: payload,
-          signal: controller.signal
-        });
+        if (payload.byteLength) state.payloadCount++;
+        var response;
+        try {
+          response = await nativeFetch(RELAY_URL, {
+            method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error',
+            headers: {'Content-Type':'application/octet-stream','X-Vnet-Host':this._destination,'X-Vnet-Port':String(this._port)},
+            body: payload, signal: controller.signal
+          });
+        } catch (networkError) {
+          if (this._activeRequestId != null) state.lastFailure = {requestId:this._activeRequestId,status:0,retrySafe:false};
+          throw networkError;
+        }
         if (this._closed) return;
         if (!response.ok) {
           var detail = await response.text().catch(() => '');
-          throw new Error('gdserver /vnet returned HTTP ' + response.status + (detail ? ': ' + detail.slice(0, 240) : ''));
+          if (this._activeRequestId != null) state.lastFailure = {
+            requestId:this._activeRequestId,status:Number(response.status)||0,retrySafe:retrySafeRelayStatus(response.status)
+          };
+          throw new Error('gdserver /vnet returned HTTP ' + response.status + (detail ? ': ' + detail.slice(0,240) : ''));
+        }
+        if (payload.byteLength && this._activeRequestId != null) {
+          state.acceptedRequestId = this._activeRequestId;
+          state.lastFailure = null;
         }
         var incoming = new Uint8Array(await response.arrayBuffer());
         if (this._closed) return;
         if (incoming.byteLength) {
           this._idleDelay = 40;
           var data = incoming.buffer.slice(incoming.byteOffset, incoming.byteOffset + incoming.byteLength);
-          this._emit('message', new MessageEvent('message', { data: data }));
+          this._emit('message', new MessageEvent('message', {data:data}));
+          this._activeRequestId = null;
         } else {
           this._idleDelay = Math.min(250, this._idleDelay + 40);
         }
@@ -359,70 +373,166 @@ window.__gdVnetNativeFetch = nativeFetch;
 <script id="gd-cyber-wisp-umd-v4">
 (function(){
 'use strict';
-var WISP_POOL=[
-  'wss://cyberacademy.forwarder-soft.com/wisp/',
-  'wss://us-east.wisp.q13x.com/',
-  'wss://eu-central.wisp.q13x.com/',
-  'wss://se-asia.wisp.q13x.com/',
-  'wss://fern.best/wisp/',
-  'wss://holyunblocker.org/wisp/',
-  'wss://wisp.webmc.xyz/',
-  'wss://webmc.xyz/api/wisp/',
-  'wss://wisp.mercurywork.shop/'
-];
-var WISP=WISP_POOL[0];
-var clientPromises=new Array(WISP_POOL.length).fill(null);
-var clientFailures=new Array(WISP_POOL.length).fill(0);
-var clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
-var currentWispIndex=0;
-var relayClientPromise=null;
-var relayFailureReason=null;
-var noReplayErrors=new WeakSet();
+var WISP_POOL=['wss://cyberacademy.forwarder-soft.com/wisp/','wss://us-east.wisp.q13x.com/','wss://eu-central.wisp.q13x.com/','wss://se-asia.wisp.q13x.com/','wss://fern.best/wisp/','wss://holyunblocker.org/wisp/','wss://wisp.webmc.xyz/','wss://webmc.xyz/api/wisp/','wss://wisp.mercurywork.shop/'];
+var RelayLibcurlNamespace=window.LibcurlTransport||null;
+var RelayLibcurlClient=RelayLibcurlNamespace&&RelayLibcurlNamespace.LibcurlClient;
+var WispLibcurlClient=null,wispLibraryPromise=null;
+var clientPromises=new Array(WISP_POOL.length).fill(null),clientFailures=new Array(WISP_POOL.length).fill(0),clientCooldownUntil=new Array(WISP_POOL.length).fill(0);
+var currentWispIndex=0,relayClientPromise=null,relayFailureReason=null;
+var noReplayErrors=new WeakSet(),hostLocks=Object.create(null),requestSequence=0;
+var RELAY_WS_URL='wss://gdserver.chedar.dev/ws/';
+var activeRequests=window.__gdVnetActiveRequestByHost||(window.__gdVnetActiveRequestByHost=Object.create(null));
+var hostStates=window.__gdVnetHostState||(window.__gdVnetHostState=Object.create(null));
 function markNoReplay(error){if(error&&(typeof error==='object'||typeof error==='function'))noReplayErrors.add(error);return error;}
 function isNoReplay(error){return !!error&&(typeof error==='object'||typeof error==='function')&&noReplayErrors.has(error);}
-var RELAY_WS_URL='wss://gdserver.chedar.dev/ws/';
-function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h.endsWith('.api.geode-sdk.org');}catch(e){return false;}}
+function wispDebug(){return /[?&]debug(?:=|&|$)/i.test(location.search);}
+function wispDiag(){if(!wispDebug())return false;try{console.info.apply(console,arguments);}catch(e){}return true;}
+function eligible(url){try{var h=new URL(url,document.baseURI).hostname.toLowerCase();return h==='boomlings.com'||h.endsWith('.boomlings.com')||h==='robtopgames.org'||h.endsWith('.robtopgames.org')||h==='ngfiles.com'||h.endsWith('.ngfiles.com')||h==='newgrounds.com'||h.endsWith('.newgrounds.com')||h==='geometrydashfiles.b-cdn.net'||h.endsWith('.geometrydashfiles.b-cdn.net')||h==='geometrydashfiles.com'||h.endsWith('.geometrydashfiles.com')||h==='audio.ngfiles.com'||h.endsWith('.audio.ngfiles.com')||h==='audio-download.ngfiles.com'||h.endsWith('.audio-download.ngfiles.com')||h==='api.geode-sdk.org'||h==='api.songfilehub.com'||h==='bucket.gdmobilewrlist.com';}catch(e){return false;}}
 function headersObject(h){var o={};if(!h)return o;try{if(h.forEach)h.forEach(function(v,k){o[String(k)]=String(v);});else for(var k in h)o[k]=h[k];}catch(e){}return o;}
 function headerObj(h){var o=headersObject(h);if(!o['User-Agent']&&!o['user-agent'])o['User-Agent']=' ';if(!o['Accept']&&!o['accept'])o['Accept']='*/*';return o;}
 async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if(init&&Object.prototype.hasOwnProperty.call(init,'body')){var b=init.body;if(b instanceof URLSearchParams)return b.toString();return b;}if(input&&typeof input!=='string'&&input.body){try{return await input.clone().arrayBuffer();}catch(e){}}return undefined;}
 function timeout(p,ms,label){var t;return Promise.race([p,new Promise(function(_,rej){t=setTimeout(function(){rej(new TypeError(label+' timed out'));},ms);})]).finally(function(){clearTimeout(t);});}
 function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
 function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
-function wispDebug(){return /[?&]debug(?:=|&|$)/i.test(location.search);}
-function wispDiag(){if(!wispDebug())return false;try{console.info.apply(console,arguments);}catch(e){}return true;}
-function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;if(wispDebug())wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
+function hostState(host){host=String(host||'').toLowerCase();return hostStates[host]||(hostStates[host]={payloadCount:0,acceptedRequestId:null,lastFailure:null});}
+function acquireHostLock(host){host=String(host||'').toLowerCase();var previous=hostLocks[host]||Promise.resolve(),releaseGate;var gate=new Promise(function(resolve){releaseGate=resolve;});var queued=previous.then(function(){return gate;});hostLocks[host]=queued;return previous.then(function(){var released=false;return function(){if(released)return;released=true;releaseGate();if(hostLocks[host]===queued)delete hostLocks[host];};});}
+function isAudioUrl(url){try{var u=new URL(url);return (u.hostname==='audio.ngfiles.com'||u.hostname==='audio-download.ngfiles.com')&&/\.mp3$/i.test(u.pathname);}catch(e){return false;}}
+function wrapResponseBody(response,controller,signal,timeoutMs,validateLength){
+ if(!response||!response.body||typeof response.body.getReader!=='function')return response;
+ var reader=response.body.getReader(),encoding=(response.headers.get('content-encoding')||'').toLowerCase(),lengthText=response.headers.get('content-length');
+ var expected=validateLength&&!encoding&&/^\d+$/.test(lengthText||'')?Number(lengthText):null,total=0,finished=false,streamController=null,timer=null;
+ function cleanup(){if(timer!==null)clearTimeout(timer);timer=null;if(signal)signal.removeEventListener('abort',onAbort);}
+ function fail(error,terminal){if(finished)return;finished=true;if(terminal&&!(signal&&signal.aborted))markNoReplay(error);try{var p=reader.cancel(error);if(p&&p.catch)p.catch(function(){});}catch(e){}try{if(controller&&!controller.signal.aborted)controller.abort(error);}catch(e){}cleanup();try{if(streamController)streamController.error(error);}catch(e){}}
+ function onAbort(){fail(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'),false);}
+ var stream=new ReadableStream({
+  start:function(c){streamController=c;timer=setTimeout(function(){fail(new TypeError('Online response body timed out after '+timeoutMs+'ms'),true);},timeoutMs);if(signal){if(signal.aborted)onAbort();else signal.addEventListener('abort',onAbort,{once:true});}},
+  pull:async function(c){if(finished)return;try{var r=await reader.read();if(finished)return;if(r.done){if(expected!==null&&total!==expected){fail(new TypeError('Incomplete Newgrounds MP3 transfer: expected '+expected+' bytes, received '+total),true);return;}finished=true;cleanup();c.close();return;}total+=r.value.byteLength;if(expected!==null&&total>expected){fail(new TypeError('Newgrounds MP3 exceeded Content-Length: '+expected+' bytes'),true);return;}c.enqueue(r.value);}catch(e){fail(e,true);}},
+  cancel:function(reason){if(!finished){finished=true;cleanup();try{if(controller&&!controller.signal.aborted)controller.abort(reason);}catch(e){}}return reader.cancel(reason);}
+ });
+ return new Response(stream,{status:response.status,statusText:response.statusText,headers:response.headers});
+}
+async function relaySessionFetch(client,u,m,b,h,signal){
+ var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
+ if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
+ var timer=setTimeout(function(){controller.abort(new TypeError('gdserver VNET response headers timed out after 20000ms'));},20000);
+ try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);if(!response.body){if(signal)signal.removeEventListener('abort',abortFromCaller);return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href));}
+ catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
+}
+async function wispSessionFetch(client,u,m,b,h,signal){
+ var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
+ if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
+ var timer=setTimeout(function(){controller.abort(new TypeError('WISP response headers timed out after 25000ms'));},25000);
+ try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);if(!response.body){if(signal)signal.removeEventListener('abort',abortFromCaller);return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href));}
+ catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
+}
+function loadWispLibcurlClient(){
+ if(WispLibcurlClient)return Promise.resolve(WispLibcurlClient);
+ if(wispLibraryPromise)return wispLibraryPromise;
+ wispLibraryPromise=new Promise(function(resolve,reject){
+  var script=document.createElement('script');script.async=true;
+  script.src='https://unpkg.com/@mercuryworkshop/libcurl-transport@2.0.6/dist/index.js?gd-wisp-instance=1';
+  script.onload=function(){var namespace=window.LibcurlTransport||null,ctor=namespace&&namespace.LibcurlClient;window.LibcurlTransport=RelayLibcurlNamespace;if(typeof ctor!=='function'||ctor===RelayLibcurlClient){wispLibraryPromise=null;reject(new Error('Could not create an isolated libcurl instance for WISP'));return;}WispLibcurlClient=ctor;resolve(ctor);};
+  script.onerror=function(){window.LibcurlTransport=RelayLibcurlNamespace;wispLibraryPromise=null;reject(new Error('Could not load the isolated libcurl WISP instance'));};
+  (document.head||document.documentElement).appendChild(script);
+ });
+ return wispLibraryPromise;
+}
+function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
 function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
-async function createRelayClient(){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');if(typeof window.GDRelayWebSocket!=='function')throw new Error('gdserver VNET transport unavailable');var c=new window.LibcurlTransport.LibcurlClient({wisp:RELAY_WS_URL,websocket:RELAY_WS_URL,transport:window.GDRelayWebSocket});await timeout(c.init(),20000,'gdserver VNET initialization');if(!c.ready)throw new Error('gdserver VNET transport is not ready');window.__gdRelayClient=c;window.__gdRelayAvailable=true;wispDiag('[gd-relay] VNET transport ready:',RELAY_WS_URL);return c;}
-async function getRelayClient(){if(!relayClientPromise){relayClientPromise=createRelayClient().catch(function(e){relayClientPromise=null;throw e;});}return relayClientPromise;}
-async function createClient(idx){var url=WISP_POOL[idx];var c=new window.LibcurlTransport.LibcurlClient({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
-async function getClient(forceNext){if(!window.LibcurlTransport||typeof window.LibcurlTransport.LibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');var idx=nextWispIndex(!!forceNext);if(idx<0){throw new Error('all WISP endpoints are temporarily cooling down');}currentWispIndex=idx;WISP=WISP_POOL[idx];window.__gdWispWispURL=WISP;window.__gdWispURL=WISP;var p=clientPromises[idx];if(!p){p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});clientPromises[idx]=p;}var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);return {client:c,index:idx,url:WISP_POOL[idx]};}
-async function relaySessionFetch(client,u,m,b,h,signal){var controller=new AbortController();var abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}var timer=setTimeout(function(){controller.abort(new TypeError('gdserver VNET request timed out after 10000ms'));},10000);try{return await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});}finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);}}
-async function doFetch(input,init,target){init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI),b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;var relayEligible=u.protocol==='https:'&&(!u.port||u.port==='443')&&window.__gdRelayAllowedHost(u.hostname),workerResponse=null;if(!relayEligible){if(typeof window.__gdWispXhrProxyFallback==='function'){try{workerResponse=await window.__gdWispXhrProxyFallback(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal},u.href);var workerStatus=Number(workerResponse&&workerResponse.status)||0;if(workerStatus>=200&&workerStatus<300)return workerResponse;}catch(workerError){wispDiag('[gd-relay] Worker fallback failed for non-relay host:',workerError);}}}if(relayEligible){window.__gdRelayDisabled=false;var relayPayloadCount=Number(window.__gdVnetPayloadCount)||0;try{var relayClient=await getRelayClient();for(var redirects=0;redirects<6;redirects++){if(signal&&signal.aborted)throw signal.reason||new DOMException('The operation was aborted.','AbortError');var rp=await relaySessionFetch(relayClient,u,m,b,h,signal),ra=rawPairs(rp),rs=Number(rp.status)||0;if(rs===403||rs===408||rs===425||rs===429||rs===502||rs===503||rs===504)throw new TypeError('gdserver VNET upstream HTTP '+rs);if(rs>=300&&rs<400){var locationHeader=null;ra.forEach(function(q){if(String(q[0]).toLowerCase()==='location')locationHeader=q[1];});if(locationHeader){var redirected=new URL(locationHeader,u);if(redirected.protocol!=='https:'||(redirected.port&&redirected.port!=='443')||!window.__gdRelayAllowedHost(redirected.hostname)){u=redirected;throw new TypeError('gdserver redirect left the approved HTTPS host list');}u=redirected;if(rs!==307&&rs!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}relayFailureReason=null;window.__gdRelayDisabled=false;window.__gdRelayFailureReason='';window.__gdRelayAvailable=true;window.__gdOnlineTransport='gdserver-vnet-primary';wispDiag('[gd-relay] request completed through VNET:',rs,u.href);return new Response(rs===204||rs===304||m==='HEAD'?null:rp.body,{status:rs,statusText:rp.statusText||'',headers:respHeaders(rp)});}throw new TypeError('gdserver redirect limit exceeded');}catch(e){if(signal&&signal.aborted)throw e;if((Number(window.__gdVnetPayloadCount)||0)>relayPayloadCount){markNoReplay(e);throw e;}relayFailureReason=e;relayClientPromise=null;window.__gdRelayClient=null;window.__gdRelayFailureReason=String(e&&e.message||e);window.__gdRelayAvailable=false;window.__gdRelayDisabled=true;window.__gdOnlineTransport='wisp-fallback';wispDiag('[gd-relay] failed; switching to WISP fallback:',e);}}var lastErr=null;for(var hop=0;hop<WISP_POOL.length;hop++){var info;try{info=await getClient(hop>0);}catch(e){lastErr=e;continue;}var c=info.client;var idx=info.index;try{var p=await timeout(c.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal}),25000,'WISP request'),a=rawPairs(p),st=Number(p.status)||0;if(st===403||st===408||st===425||st===429||st===502||st===503||st===504){var wait=st===403?180000:(st===429?90000:45000);markBad(idx,wait,'upstream HTTP '+st);lastErr=new TypeError('WISP upstream refused '+st);continue;}if(st>=300&&st<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){u=new URL(loc,u);if(st!==307&&st!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}window.__gdOnlineTransport='wisp-fallback';return new Response(st===204||st===304||m==='HEAD'?null:p.body,{status:st,statusText:p.statusText||'',headers:respHeaders(p)});}catch(e){if(e&&e.name==='AbortError')throw e;markBad(idx,30000,e);lastErr=e;}}if(workerResponse)return workerResponse;throw lastErr||new TypeError('all online transports failed');}
+async function createRelayClient(){if(typeof RelayLibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');if(typeof window.GDRelayWebSocket!=='function')throw new Error('gdserver VNET transport unavailable');var c=new RelayLibcurlClient({wisp:RELAY_WS_URL,websocket:RELAY_WS_URL,transport:window.GDRelayWebSocket,connections:[60,50,1]});await timeout(c.init(),20000,'gdserver VNET initialization');if(!c.ready)throw new Error('gdserver VNET transport is not ready');window.__gdRelayClient=c;window.__gdRelayAvailable=true;wispDiag('[gd-relay] VNET transport ready:',RELAY_WS_URL);return c;}
+async function getRelayClient(){if(!relayClientPromise)relayClientPromise=createRelayClient().catch(function(e){relayClientPromise=null;throw e;});return relayClientPromise;}
+async function createClient(idx){var Ctor=await loadWispLibcurlClient(),url=WISP_POOL[idx],c=new Ctor({wisp:url,websocket:url,transport:'wisp'});await timeout(c.init(),20000,'libcurl/WISP initialization');if(!c.ready)throw new Error('libcurl/WISP transport is not ready');return c;}
+async function getClient(forceNext){
+ var idx=nextWispIndex(!!forceNext);if(idx<0)throw new Error('all WISP endpoints are temporarily cooling down');currentWispIndex=idx;window.__gdWispWispURL=WISP_POOL[idx];window.__gdWispURL=WISP_POOL[idx];
+ var p=clientPromises[idx];if(!p)p=createClient(idx).then(function(c){window.__gdWispClient=c;window.__gdWispReady=true;wispDiag('[gd-wisp] libcurl/WISP ready:',WISP_POOL[idx]);return c;}).catch(function(e){clientPromises[idx]=null;window.__gdWispReady=false;markBad(idx,30000,e);throw e;});
+ clientPromises[idx]=p;var c=await p;wispDiag('[gd-wisp] using endpoint:',WISP_POOL[idx]);return {client:c,index:idx,url:WISP_POOL[idx]};
+}
+async function doFetch(input,init,target){
+ init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI);
+ var b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;
+ var relayEligible=u.protocol==='https:'&&(!u.port||u.port==='443')&&window.__gdRelayAllowedHost(u.hostname),workerResponse=null;
+ if(!relayEligible&&typeof window.__gdWispXhrProxyFallback==='function'){try{workerResponse=await window.__gdWispXhrProxyFallback(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal},u.href);var ws=Number(workerResponse&&workerResponse.status)||0;if(ws>=200&&ws<300)return workerResponse;}catch(we){wispDiag('[gd-relay] Worker fallback failed for non-relay host:',we);}}
+ if(relayEligible){
+  var relayClient=null;try{relayClient=await getRelayClient();}catch(initError){relayFailureReason=initError;window.__gdRelayAvailable=false;window.__gdRelayFailureReason=String(initError&&initError.message||initError);wispDiag('[gd-relay] VNET initialization failed before submission; using WISP:',initError);}
+  if(relayClient){
+   try{
+    for(var redirects=0;redirects<6;redirects++){
+     if(signal&&signal.aborted)throw signal.reason||new DOMException('The operation was aborted.','AbortError');
+     var host=u.hostname.toLowerCase(),requestId=++requestSequence,release=await acquireHostLock(host);activeRequests[host]=requestId;
+     var rp;
+     try{rp=await relaySessionFetch(relayClient,u,m,b,h,signal);}
+     catch(re){var st=hostState(host),failure=st.lastFailure,rejected=failure&&failure.requestId===requestId&&failure.retrySafe===true,submitted=st.acceptedRequestId===requestId||(failure&&failure.requestId===requestId&&!failure.retrySafe);if(submitted&&!rejected)markNoReplay(re);throw re;}
+     finally{if(activeRequests[host]===requestId)delete activeRequests[host];release();}
+     var ra=rawPairs(rp),rs=Number(rp.status)||0;
+     if(rs>=300&&rs<400){var locationHeader=null;ra.forEach(function(q){if(String(q[0]).toLowerCase()==='location')locationHeader=q[1];});if(locationHeader){if(rp.body)try{await rp.body.cancel();}catch(e){}var redirected=new URL(locationHeader,u);if(redirected.protocol!=='https:'||(redirected.port&&redirected.port!=='443')||!window.__gdRelayAllowedHost(redirected.hostname))throw new TypeError('gdserver redirect left the approved HTTPS host list');u=redirected;if(rs!==307&&rs!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}
+     relayFailureReason=null;window.__gdRelayAvailable=true;window.__gdRelayFailureReason='';window.__gdOnlineTransport='gdserver-vnet-primary';wispDiag('[gd-relay] request completed through VNET:',rs,u.href);
+     return new Response(rs===204||rs===304||m==='HEAD'?null:rp.body,{status:rs,statusText:rs?'':'',headers:respHeaders(rp)});
+    }
+    throw new TypeError('gdserver redirect limit exceeded');
+   }catch(re){
+    if(signal&&signal.aborted)throw re;if(isNoReplay(re))throw re;
+    relayFailureReason=re;relayClientPromise=null;window.__gdRelayClient=null;window.__gdRelayAvailable=false;window.__gdRelayFailureReason=String(re&&re.message||re);window.__gdOnlineTransport='wisp-fallback';
+    wispDiag('[gd-relay] VNET failed before confirmed forwarding; switching to WISP:',re);
+   }
+  }
+ }
+ var lastErr=null;
+ for(var hop=0;hop<WISP_POOL.length;hop++){
+  var info;try{info=await getClient(hop>0);}catch(ie){lastErr=ie;continue;}
+  var c=info.client,idx=info.index;
+  try{
+   var p=await wispSessionFetch(c,u,m,b,h,signal),a=rawPairs(p),status=Number(p.status)||0;
+   if(status>=300&&status<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){if(p.body)try{await p.body.cancel();}catch(e){}u=new URL(loc,u);if(status!==307&&status!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}hop--;continue;}}
+   window.__gdOnlineTransport='wisp-fallback';return new Response(status===204||status===304||m==='HEAD'?null:p.body,{status:status,statusText:p.statusText||'',headers:respHeaders(p)});
+  }catch(we){
+   if(we&&we.name==='AbortError')throw we;
+   if(m!=='GET'&&m!=='HEAD'){markNoReplay(we);throw we;}
+   markBad(idx,30000,we);lastErr=we;
+  }
+ }
+ if(workerResponse)return workerResponse;
+ throw lastErr||new TypeError('all online transports failed');
+}
 var nativeOpen=XMLHttpRequest.prototype.open,nativeSend=XMLHttpRequest.prototype.send,nativeSet=XMLHttpRequest.prototype.setRequestHeader,nativeGet=XMLHttpRequest.prototype.getResponseHeader,nativeAll=XMLHttpRequest.prototype.getAllResponseHeaders,nativeAbort=XMLHttpRequest.prototype.abort;
 function ev(x,t){try{x.dispatchEvent(new Event(t));}catch(e){}}
 function def(o,n,g,set){try{Object.defineProperty(o,n,{configurable:true,enumerable:true,get:g,set:set});}catch(e){}}
 function hval(s,n){n=String(n).toLowerCase();for(var i=0;i<s.rh.length;i++)if(String(s.rh[i][0]).toLowerCase()===n)return String(s.rh[i][1]);return null;}
 function hall(s){var z='';for(var i=0;i<s.rh.length;i++)z+=s.rh[i][0]+': '+s.rh[i][1]+'\r\n';return z;}
 function install(x,s){def(x,'readyState',function(){return s.rs});def(x,'status',function(){return s.st});def(x,'statusText',function(){return s.stt});def(x,'responseURL',function(){return s.url});def(x,'responseType',function(){return s.rt},function(v){if(!s.sent)s.rt=String(v||'')});def(x,'responseText',function(){if(s.rt&&s.rt!=='text')throw new DOMException('responseText is unavailable for the responseType','InvalidStateError');return s.txt||''});def(x,'response',function(){return s.res});def(x,'responseXML',function(){return null});}
-async function finish(x,s,b){try{var rr=await doFetch(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal},s.url);if(s.ab)return;s.st=Number(rr.status)||0;s.stt=String(rr.statusText||'');s.rh=rawPairs(rr);s.rs=2;ev(x,'readystatechange');var bytes=await rr.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');}catch(e){if(s.ab)return;if(isNoReplay(e)){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] skipped replay after ambiguous VNET failure:',s.url,e);return;}try{if(typeof window.__gdWispXhrProxyFallback==='function'){var fallbackResponse=await window.__gdWispXhrProxyFallback(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual'},s.url);if(s.ab)return;s.st=Number(fallbackResponse.status)||0;s.stt=String(fallbackResponse.statusText||'');s.rh=rawPairs(fallbackResponse);s.rs=2;ev(x,'readystatechange');var fallbackBytes=await fallbackResponse.arrayBuffer();if(s.ab)return;if(s.rt==='arraybuffer'){s.res=fallbackBytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([fallbackBytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var fallbackText=new TextDecoder().decode(fallbackBytes);s.txt='';try{s.res=fallbackText?JSON.parse(fallbackText):null;}catch(err){s.res=null;}}else{s.txt=new TextDecoder().decode(fallbackBytes);s.res=s.txt;}s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');return;}var targetLower=String(s.url||'').toLowerCase();var gdServer=/^https?:\/\/(?:[^/]+\.)?(?:boomlings\.com|robtopgames\.org)(?:\/|$)/i.test(s.url||'');if(gdServer){s.st=500;s.stt='';s.rh=[['content-type','text/plain']];s.rs=2;ev(x,'readystatechange');s.txt='-1';s.res=(s.rt==='arraybuffer')?new TextEncoder().encode('-1').buffer:(s.rt==='blob'?new Blob(['-1'],{type:'text/plain'}):(s.rt==='json'?-1:'-1'));s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] terminal -1 reply after exhausted transport:',s.url,e);return;}nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);}catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');if(wispDebug())wispDiag('[gd-wisp] XHR failed:',s.url,e);}} }
+async function finish(x,s,b){
+ try{
+  var rr=await doFetch(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual',signal:s.ctrl.signal},s.url);if(s.ab)return;
+  s.st=Number(rr.status)||0;s.stt=String(rr.statusText||'');s.rh=rawPairs(rr);s.rs=2;ev(x,'readystatechange');
+  var bytes=await rr.arrayBuffer();if(s.ab)return;
+  if(s.rt==='arraybuffer'){s.res=bytes;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([bytes],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var jt=new TextDecoder().decode(bytes);s.txt='';try{s.res=jt?JSON.parse(jt):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(bytes);s.res=s.txt;}
+  s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');
+ }catch(e){
+  if(s.ab)return;
+  if(isNoReplay(e)){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');wispDiag('[gd-wisp] skipped replay after ambiguous transport failure:',s.url,e);return;}
+  try{
+   if(typeof window.__gdWispXhrProxyFallback==='function'){
+    var fr=await window.__gdWispXhrProxyFallback(s.url,{method:s.m,headers:Object.fromEntries(s.h),body:b,redirect:'manual'},s.url);if(s.ab)return;
+    s.st=Number(fr.status)||0;s.stt=String(fr.statusText||'');s.rh=rawPairs(fr);s.rs=2;ev(x,'readystatechange');var fb=await fr.arrayBuffer();if(s.ab)return;
+    if(s.rt==='arraybuffer'){s.res=fb;s.txt='';}else if(s.rt==='blob'){s.res=new Blob([fb],{type:hval(s,'content-type')||'application/octet-stream'});s.txt='';}else if(s.rt==='json'){var ft=new TextDecoder().decode(fb);s.txt='';try{s.res=ft?JSON.parse(ft):null;}catch(e){s.res=null;}}else{s.txt=new TextDecoder().decode(fb);s.res=s.txt;}
+    s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');return;
+   }
+   var gdServer=/^https?:\/\/(?:[^/]+\.)?(?:boomlings\.com|robtopgames\.org)(?:\/|$)/i.test(s.url||'');
+   if(gdServer){s.st=500;s.stt='';s.rh=[['content-type','text/plain']];s.rs=2;ev(x,'readystatechange');s.txt='-1';s.res=s.rt==='arraybuffer'?new TextEncoder().encode('-1').buffer:(s.rt==='blob'?new Blob(['-1'],{type:'text/plain'}):(s.rt==='json'?-1:'-1'));s.rs=3;ev(x,'readystatechange');s.rs=4;ev(x,'readystatechange');ev(x,'load');ev(x,'loadend');wispDiag('[gd-wisp] terminal -1 reply after exhausted transport:',s.url,e);return;}
+   nativeOpen.apply(x,s.args);x.responseType=s.rt;for(var i=0;i<s.h.length;i++)nativeSet.call(x,s.h[i][0],s.h[i][1]);nativeSend.call(x,b);
+  }catch(f){s.rs=4;ev(x,'readystatechange');ev(x,'error');ev(x,'loadend');wispDiag('[gd-wisp] XHR failed:',s.url,e);}
+ }
+}
 function wopen(m,url,async,user,password){if(async===false||typeof url!=='string'||!eligible(url)){this.__gdWispXhrState=null;return nativeOpen.apply(this,arguments);}var s={m:String(m||'GET').toUpperCase(),url:String(url),args:Array.prototype.slice.call(arguments),rs:1,st:0,stt:'',rt:'',txt:'',res:null,h:[],rh:[],sent:false,ab:false,ctrl:new AbortController()};this.__gdWispXhrState=s;install(this,s);ev(this,'readystatechange');}
 function wsend(b){var s=this.__gdWispXhrState;if(!s)return nativeSend.apply(this,arguments);s.sent=true;if(b instanceof URLSearchParams){b=b.toString();if(!s.h.some(function(p){return p[0].toLowerCase()==='content-type';}))s.h.push(['Content-Type','application/x-www-form-urlencoded;charset=UTF-8']);}ev(this,'loadstart');finish(this,s,b);}
-window.__gdWispEligible=eligible;
-window.__gdWispFetch=doFetch;
-window.__gdWispInit=getClient;
-window.__gdWispWispURL=WISP;
-window.__gdWispOpen=wopen;
-window.__gdWispSend=wsend;
-window.__gdWispPool=WISP_POOL.slice();
+window.__gdWispEligible=eligible;window.__gdWispFetch=doFetch;window.__gdWispInit=getClient;window.__gdWispWispURL=WISP_POOL[0];window.__gdWispOpen=wopen;window.__gdWispSend=wsend;window.__gdWispPool=WISP_POOL.slice();
+window.__gdWispIsNoReplay=isNoReplay;window.__gdWispDiagnostic=wispDiag;window.__gdWispDebugEnabled=wispDebug;
 XMLHttpRequest.prototype.open=wopen;
 XMLHttpRequest.prototype.setRequestHeader=function(n,v){var s=this.__gdWispXhrState;if(!s)return nativeSet.apply(this,arguments);s.h.push([String(n),String(v)]);};
 XMLHttpRequest.prototype.getResponseHeader=function(n){var s=this.__gdWispXhrState;if(!s)return nativeGet.apply(this,arguments);return s.rs<2?null:hval(s,n);};
 XMLHttpRequest.prototype.getAllResponseHeaders=function(){var s=this.__gdWispXhrState;if(!s)return nativeAll.apply(this,arguments);return s.rs<2?'':hall(s);};
 XMLHttpRequest.prototype.abort=function(){var s=this.__gdWispXhrState;if(!s)return nativeAbort.apply(this,arguments);s.ab=true;try{s.ctrl.abort();}catch(e){}s.rs=0;ev(this,'abort');ev(this,'loadend');};
 XMLHttpRequest.prototype.send=wsend;
-window.__gdOnlineTransport='gdserver-vnet-primary-wisp-fallback-v1';
-window.__gdRelayAvailable=false;
-window.__gdRelayDisabled=false;
+window.__gdOnlineTransport='gdserver-vnet-primary-wisp-fallback-v2';window.__gdRelayAvailable=false;window.__gdRelayDisabled=false;
 })();
 </script><script>
 window.__gdScramjetOff=/[?&]noscramjet(=|&|$)/.test(location.search);
@@ -475,7 +585,7 @@ window.__gdWispXhrProxyFallback=function(input,init,target){
   target=String(target||input||'');
   var method=String((init&&init.method)||'GET').toUpperCase();
   if(accountRequest(target,method)) return accountFetch(input,init,target);
-  if(scoreUpdate(target,method)) return fetchMissingScoreSession(init&&init.body).then(function(missing){
+  if(scoreUpdate(target,method)) return fetchMissingScoreSession(input,init).then(function(missing){
     if(missing) return new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}});
     var firstScore=nextProxy(target,-1);
     if(firstScore<0) return Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked"));
@@ -485,7 +595,7 @@ window.__gdWispXhrProxyFallback=function(input,init,target){
   if(first<0) return Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked"));
   return attempt(input,init,target,first);
 };
-window.fetch=function(input,init){var u=(typeof input==="string")?input:(input&&input.url);var target=window.__gdProxyTarget(u);if(target===null)return nativeFetch(input,init);var method=(init&&init.method)||(input&&input.method)||"GET";function send(){var first=nextProxy(target,-1);return first<0?Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked")):attempt(input,init,target,first);}if(window.__gdWispEligible&&window.__gdWispEligible(target))return window.__gdWispFetch(input,init,target).catch(function(err){if(wispDebug())wispDiag('[gd-wisp] fetch failed, using Ale proxy fallback:',err);return send();});if(accountRequest(target,method))return accountFetch(input,init,target);if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):send();});return send();};
+window.fetch=function(input,init){var u=(typeof input==="string")?input:(input&&input.url);var target=window.__gdProxyTarget(u);if(target===null)return nativeFetch(input,init);var method=(init&&init.method)||(input&&input.method)||"GET";function send(){var first=nextProxy(target,-1);return first<0?Promise.reject(new TypeError("all Geometry Dash proxies are currently unavailable or blocked")):attempt(input,init,target,first);}if(window.__gdWispEligible&&window.__gdWispEligible(target))return window.__gdWispFetch(input,init,target).catch(function(err){if(window.__gdWispIsNoReplay&&window.__gdWispIsNoReplay(err))throw err;if(window.__gdWispDiagnostic)window.__gdWispDiagnostic('[gd-wisp] fetch failed, using Ale proxy fallback:',err);return send();});if(accountRequest(target,method))return accountFetch(input,init,target);if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):send();});return send();};
 var nativeOpen=window.__gdWispNativeXhrOpen||XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open=function(method,url){this.__gdProxyWorkerBase=null;this.__gdProxyState=null;this.__gdProxyScoreTarget=null;this.__gdAccountState=null;if(typeof url==="string"){var target=window.__gdProxyTarget(url);if(target!==null){if(window.__gdWispEligible&&window.__gdWispEligible(target)){return window.__gdWispOpen.apply(this,arguments);}if(accountRequest(target,method)){var first=nextAccountProxy;nextAccountProxy=(nextAccountProxy+1)%window.__gdAccountProxyBases.length;var args=Array.prototype.slice.call(arguments);this.__gdAccountState={target:target,method:method,openArgs:args,first:first,attempt:0,headers:[],body:null,inFlight:false,suppressLoadEnd:false};args[1]=window.__gdProxyBuild(window.__gdAccountProxyBases[first],target);return nativeOpen.apply(this,args);}if(scoreUpdate(target,method))this.__gdProxyScoreTarget=target;var base=window.__gdProxyBase||window.__gdProxyBases[0],idx=window.__gdProxyBases.indexOf(base);if(idx<0)idx=0;if(skipped(base,target)){var next=nextProxy(target,-1);if(next<0&&url.indexOf("/__proxy?url=")<0)return nativeOpen.apply(this,arguments);if(next>=0){idx=next;base=window.__gdProxyBases[idx];}}var openArgs=Array.prototype.slice.call(arguments);this.__gdProxyState={target:target,method:method,openArgs:openArgs,index:idx,headers:[],body:null,inFlight:false,suppressLoadEnd:false};arguments[1]=window.__gdProxyBuild(base,target);}}return nativeOpen.apply(this,arguments);};
 XMLHttpRequest.prototype.setRequestHeader=function(name,value){var ws=this.__gdWispXhrState;if(ws){ws.h.push([String(name),String(value)]);return;}var account=this.__gdAccountState,state=this.__gdProxyState;if(account)account.headers.push([name,value]);else if(state)state.headers.push([name,value]);return nativeSetRequestHeader.apply(this,arguments);};
@@ -941,9 +1051,6 @@ window.__gdWispFetch = async function(input, init, target) {
     } catch (_) {}
 
     var songController = new AbortController();
-    var songTimer = setTimeout(function() {
-      try { songController.abort(); } catch (_) {}
-    }, 60000);
     try {
       var firstResponse = null;
       var firstError = null;
@@ -955,6 +1062,7 @@ window.__gdWispFetch = async function(input, init, target) {
           signal: songController.signal
         });
       } catch (error) {
+        if (window.__gdWispIsNoReplay && window.__gdWispIsNoReplay(error)) throw error;
         if (init && init.signal && init.signal.aborted) throw error;
         firstError = error;
       }
@@ -962,6 +1070,7 @@ window.__gdWispFetch = async function(input, init, target) {
       if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
         return firstResponse;
       }
+      if (firstResponse && firstResponse.body) { try { await firstResponse.body.cancel(); } catch (_) {} }
 
       var firstStatus = firstResponse ? Number(firstResponse.status) || 0 : 0;
       console.warn(
@@ -987,13 +1096,11 @@ window.__gdWispFetch = async function(input, init, target) {
       }
 
       return firstResponse;
-    } finally {
-      clearTimeout(songTimer);
     }
   } catch (error) {
     /* A failed song download is reported to the game; the shared transport
        has already attempted VNET and its configured WISP fallback. */
-    if (wispDebug()) wispDiag('[gd-ng-resolver] gdserver/WISP download failed for song ' + songId + ':', error);
+    if (window.__gdWispDiagnostic) window.__gdWispDiagnostic('[gd-ng-resolver] gdserver/WISP download failed for song ' + songId + ':', error);
     throw error;
   }
 };
