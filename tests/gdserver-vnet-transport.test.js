@@ -185,10 +185,10 @@ test('VNET and WISP use isolated libcurl bundles and request-scoped relay state'
 test('libcurl transfer completion errors are propagated to response body readers', async () => {
   const start = onlineScript.indexOf('function patchLibcurlTransferErrors');
   assert.notEqual(start, -1, 'transfer error patch must exist');
-  const end = onlineScript.indexOf('\\nfunction ', start + 10);
+  const end = onlineScript.indexOf('async function createRelayClient', start + 10);
   assert.notEqual(end, -1, 'transfer error patch must have a following top-level function');
   const patchSource = onlineScript.slice(start, end);
-  const patch = vm.runInNewContext(patchSource + '\\npatchLibcurlTransferErrors', {
+  const patch = vm.runInNewContext(patchSource + ';patchLibcurlTransferErrors', {
     ReadableStream, AbortSignal, DOMException, TypeError
   });
   let callbacks;
@@ -219,8 +219,8 @@ test('libcurl transfer completion errors are propagated to response body readers
 
 test('libcurl successful transfer completion closes the response body normally', async () => {
   const start = onlineScript.indexOf('function patchLibcurlTransferErrors');
-  const end = onlineScript.indexOf('\\nfunction ', start + 10);
-  const patch = vm.runInNewContext(onlineScript.slice(start, end) + '\\npatchLibcurlTransferErrors', {
+  const end = onlineScript.indexOf('async function createRelayClient', start + 10);
+  const patch = vm.runInNewContext(onlineScript.slice(start, end) + ';patchLibcurlTransferErrors', {
     ReadableStream, AbortSignal, DOMException, TypeError
   });
   let callbacks;
