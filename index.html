@@ -1003,9 +1003,10 @@ window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 window.__gdNgSongNames = __gdNgSongNames;
 
-/* Direct browser-native fetch is the key transport fix. WISP stays intact for
-   all unrelated traffic, but Newgrounds song MP3s no longer go through its
-   broken TLS path. */
+/* Newgrounds MP3 URLs stay on the official audio.ngfiles.com hosts and use
+   the same VNET-primary/WISP-fallback manager as other eligible traffic. The
+   transport wrapper validates MP3 length and keeps abort/timeouts active until
+   the response body completes. */
 window.__gdWispFetch = async function(input, init, target) {
   var raw = String(
     target ||
@@ -1033,12 +1034,10 @@ window.__gdWispFetch = async function(input, init, target) {
     var onlineFetch = window.__gdWispFetch;
     if (typeof onlineFetch !== 'function') throw new Error('gdserver/WISP online transport unavailable');
 
-    var replacementInput = __gdNgBuildReplacementInput(input, mp3Url);
     console.log('[gd-ng-resolver] gdserver/WISP download for song ' + songId + ' -> ' + mp3Url);
 
-    /* Use a dedicated controller so the download timeout and cancellation
-       do not depend on the game's original request object. The transport is
-       shared with online requests and automatically falls back to WISP. */
+    /* Preserve the caller's AbortSignal. The transport layer owns the
+       header/body deadlines and keeps cancellation active through completion. */
     var cleanHeaders = new Headers();
     try {
       if (init && init.headers) {
