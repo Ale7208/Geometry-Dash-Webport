@@ -466,7 +466,7 @@ async function doFetch(input,init,target){
      var ra=rawPairs(rp),rs=Number(rp.status)||0;
      if(rs>=300&&rs<400){var locationHeader=null;ra.forEach(function(q){if(String(q[0]).toLowerCase()==='location')locationHeader=q[1];});if(locationHeader){if(rp.body)try{await rp.body.cancel();}catch(e){}var redirected=new URL(locationHeader,u);if(redirected.protocol!=='https:'||(redirected.port&&redirected.port!=='443')||!window.__gdRelayAllowedHost(redirected.hostname))throw new TypeError('gdserver redirect left the approved HTTPS host list');u=redirected;if(rs!==307&&rs!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}
      relayFailureReason=null;window.__gdRelayAvailable=true;window.__gdRelayFailureReason='';window.__gdOnlineTransport='gdserver-vnet-primary';wispDiag('[gd-relay] request completed through VNET:',rs,u.href);
-     return new Response(rs===204||rs===304||m==='HEAD'?null:rp.body,{status:rs,statusText:rs?'':'',headers:respHeaders(rp)});
+     return new Response(rs===204||rs===304||m==='HEAD'?null:rp.body,{status:rs,statusText:rp.statusText||'',headers:respHeaders(rp)});
     }
     throw new TypeError('gdserver redirect limit exceeded');
    }catch(re){
