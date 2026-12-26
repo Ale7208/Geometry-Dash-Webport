@@ -270,12 +270,12 @@ test('HTTP responses from WISP do not cool down shared endpoints', () => {
 });
 
 function loadOnlineManager(options = {}) {
-  const counters = { healthChecks: 0, relayInit: 0, relayFetch: 0, wispInit: 0, wispProbe: 0, wispFetch: 0, wispScriptLoads: 0 };
+  const counters = { healthChecks: 0, relayInit: 0, relayFetch: 0, wispInit: 0, wispProbe: 0, wispFetch: 0, wispScriptLoads: 0, workerFetch: 0, relayRequests: [], wispRequests: [] };
   const window = {
     __gdVnetHostState: Object.create(null),
     __gdVnetActiveRequestByHost: Object.create(null),
     __gdRelayAllowedHost: host => host === 'boomlings.com' || host.endsWith('.boomlings.com') || host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com',
-    __gdWispXhrProxyFallback: async () => new Response('worker fallback', { status: 200 }),
+    __gdWispXhrProxyFallback: async () => { counters.workerFetch++; if (options.workerThrows) throw new TypeError('simulated Worker network failure'); return new Response('worker fallback', { status: options.workerStatus === undefined ? 200 : options.workerStatus }); },
     GDRelayWebSocket: function GDRelayWebSocket() {},
     __gdVnetNativeFetch: async () => { counters.healthChecks++; return new Response('health', { status: options.healthStatus === undefined ? 200 : options.healthStatus }); }
   };
@@ -286,11 +286,15 @@ function loadOnlineManager(options = {}) {
       this.session = {
         create_request: () => 1,
         stream_response() {},
-        fetch: async (url) => {
+        fetch: async (url, init = {}) => {
           counters.relayFetch++;
+          counters.relayRequests.push({ url, headers: init.headers || {} });
           const host = new URL(url).hostname;
           const requestId = window.__gdVnetActiveRequestByHost[host];
           const state = window.__gdVnetHostState[host] || (window.__gdVnetHostState[host] = {});
+          if (options.relayMode === 'pending-timeout') { state.pendingRequestId = requestId; throw new TypeError('simulated pending relay timeout'); }
+          if (options.relayMode === 'redirect-outside') return new Response('redirect', { status: 307, headers: { Location: 'https://example.com/redirect-target' } });
+          if (options.relayMode === 'redirect-cross-origin' && host === 'www.boomlings.com') return new Response('redirect', { status: 302, headers: { Location: 'https://audio.ngfiles.com/song.mp3' } });
           if (options.relayMode === 'safe-530') {
             state.lastFailure = { requestId, status: 530, retrySafe: true };
             throw new TypeError('simulated relay HTTP 530');
@@ -320,7 +324,10 @@ function loadOnlineManager(options = {}) {
         create_request: () => 1,
         stream_response() {},
         fetch: async (url, init) => {
+          counters.wispRequests.push({ url, headers: init.headers || {} });
           const parsed = new URL(url);
+          if (options.wispMode === 'redirect-loop') return new Response('redirect', { status: 302, headers: { Location: url } });
+          if (options.wispMode === 'redirect-cross-origin' && parsed.hostname === 'www.boomlings.com') return new Response('redirect', { status: 302, headers: { Location: 'https://audio.ngfiles.com/song.mp3' } });
           if (parsed.pathname === '/' && init.method === 'GET') {
             counters.wispProbe++;
             if (options.wispMode === 'first-probe-fail' && config.wisp === 'wss://cyberacademy.forwarder-soft.com/wisp/') {
@@ -487,4 +494,117 @@ test('safe VNET initialization or relay rejection can fall back, but confirmed s
   assert.match(onlineScript, /rejected=failure&&failure\.requestId===requestId&&failure\.retrySafe===true/);
   assert.match(onlineScript, /if\(submitted&&!rejected\)markNoReplay\(re\)/);
   assert.match(onlineScript, /createRelayClient\(\)/);
+});
+
+test('already-aborted online requests stop before health checks or transport initialization', async () => {
+  const h = loadOnlineManager();
+  const controller = new AbortController();
+  const reason = new DOMException('cancelled before dispatch', 'AbortError');
+  controller.abort(reason);
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search', signal: controller.signal
+    }),
+    error => error === reason
+  );
+  assert.equal(h.counters.healthChecks, 0);
+  assert.equal(h.counters.relayInit, 0);
+  assert.equal(h.counters.wispInit, 0);
+});
+
+test('libcurl stream patch does not start a request when its signal is already aborted', () => {
+  const start = onlineScript.indexOf('function patchLibcurlTransferErrors');
+  const end = onlineScript.indexOf('async function createRelayClient', start + 10);
+  const patch = vm.runInNewContext(onlineScript.slice(start, end) + ';patchLibcurlTransferErrors', {
+    ReadableStream, AbortSignal, DOMException, TypeError
+  });
+  const controller = new AbortController();
+  controller.abort(new DOMException('already cancelled', 'AbortError'));
+  let createCalls = 0;
+  let completionCode = null;
+  const session = {
+    create_request() { createCalls++; return 1; },
+    stream_response() {}
+  };
+  patch({ session });
+  session.stream_response('https://audio.ngfiles.com/song.mp3', () => {}, code => {
+    completionCode = code;
+  }, controller.signal);
+  assert.equal(createCalls, 0);
+  assert.equal(completionCode, -1);
+});
+
+test('VNET pending payload delivery is treated as ambiguous and is never replayed', async () => {
+  const h = loadOnlineManager({ relayMode: 'pending-timeout' });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search'
+    }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.relayFetch, 1);
+  assert.equal(h.counters.wispFetch, 0);
+});
+
+test('VNET redirect policy rejection does not hand the request to WISP', async () => {
+  const h = loadOnlineManager({ relayMode: 'redirect-outside' });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search'
+    }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.wispFetch, 0);
+});
+
+test('WISP redirect loops terminate after the independent redirect limit', async () => {
+  const h = loadOnlineManager({ healthStatus: 530, wispMode: 'redirect-loop' });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', { method: 'GET' }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.wispFetch, 6);
+});
+
+test('Worker HTTP errors for mutations are returned without submitting the mutation again through WISP', async () => {
+  const h = loadOnlineManager({ healthStatus: 530, workerStatus: 503 });
+  const response = await h.window.__gdWispFetch('https://api.geode-sdk.org/example/mutation', {
+    method: 'POST', body: 'mutation'
+  });
+  assert.equal(response.status, 503);
+  assert.equal(h.counters.workerFetch, 1);
+  assert.equal(h.counters.wispFetch, 0);
+});
+
+test('Worker network failures for mutations are marked no-replay', async () => {
+  const h = loadOnlineManager({ healthStatus: 530, workerThrows: true });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://api.geode-sdk.org/example/mutation', {
+      method: 'POST', body: 'mutation'
+    }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.wispFetch, 0);
+});
+
+test('VNET cross-origin redirects remove caller credentials', async () => {
+  const h = loadOnlineManager({ relayMode: 'redirect-cross-origin' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'GET', headers: { Authorization: 'Bearer test-token' }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(h.counters.relayRequests.length, 2);
+  assert.equal(h.counters.relayRequests[0].headers.Authorization, 'Bearer test-token');
+  assert.equal(Object.keys(h.counters.relayRequests[1].headers).some(key => key.toLowerCase() === 'authorization'), false);
+});
+
+test('WISP cross-origin redirects remove caller credentials', async () => {
+  const h = loadOnlineManager({ healthStatus: 530, wispMode: 'redirect-cross-origin' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'GET', headers: { Authorization: 'Bearer test-token' }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(h.counters.wispRequests.length, 2);
+  assert.equal(h.counters.wispRequests[0].headers.Authorization, 'Bearer test-token');
+  assert.equal(Object.keys(h.counters.wispRequests[1].headers).some(key => key.toLowerCase() === 'authorization'), false);
 });
