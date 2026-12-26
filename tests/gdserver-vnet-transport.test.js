@@ -284,6 +284,8 @@ function loadOnlineManager(options = {}) {
       this.config = config;
       this.ready = false;
       this.session = {
+        create_request: () => 1,
+        stream_response() {},
         fetch: async (url) => {
           counters.relayFetch++;
           const host = new URL(url).hostname;
@@ -315,6 +317,8 @@ function loadOnlineManager(options = {}) {
       this.config = config;
       this.ready = false;
       this.session = {
+        create_request: () => 1,
+        stream_response() {},
         fetch: async (url, init) => {
           const parsed = new URL(url);
           if (parsed.pathname === '/' && init.method === 'GET') {
