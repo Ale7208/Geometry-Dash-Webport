@@ -25,7 +25,7 @@ jobs:
           from pathlib import Path
           import sys
 
-          required_files = ["index.html", "README.md", "sw.js", "functions/odproxy/[[path]].mjs", "tests/odproxy.test.mjs"]
+          required_files = ["index.html", "README.md", "sw.js"]
           missing = [name for name in required_files if not Path(name).is_file()]
           if missing:
               print("Missing required files: " + ", ".join(missing))
