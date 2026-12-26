@@ -209,9 +209,9 @@ test('libcurl transfer completion errors are propagated to response body readers
   });
   callbacks.data(Uint8Array.of(1, 2, 3));
   const reader = responseBody.getReader();
-  callbacks.end(56);
   const first = await reader.read();
   assert.deepEqual(Array.from(first.value), [1, 2, 3]);
+  callbacks.end(56);
   await assert.rejects(reader.read(), /libcurl transfer failed with error code 56/);
   assert.equal(completionCode, 56);
   assert.equal(session.__gdTransferErrorsPatched, true);
