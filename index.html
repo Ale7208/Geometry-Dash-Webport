@@ -296,6 +296,7 @@ class GDRelayWebSocket extends EventTarget {
         var controller = new AbortController();
         this._controller = controller;
         if (payload.byteLength) state.payloadCount++;
+        if (payload.byteLength && this._activeRequestId != null) state.pendingRequestId = this._activeRequestId;
         var response;
         try {
           response = await nativeFetch(RELAY_URL, {
@@ -305,6 +306,7 @@ class GDRelayWebSocket extends EventTarget {
           });
         } catch (networkError) {
           if (this._activeRequestId != null) state.lastFailure = {requestId:this._activeRequestId,status:0,retrySafe:false};
+          if (this._activeRequestId != null && state.pendingRequestId === this._activeRequestId) state.pendingRequestId = null;
           throw networkError;
         }
         if (this._closed) return;
@@ -313,11 +315,13 @@ class GDRelayWebSocket extends EventTarget {
           if (this._activeRequestId != null) state.lastFailure = {
             requestId:this._activeRequestId,status:Number(response.status)||0,retrySafe:retrySafeRelayStatus(response.status)&&state.acceptedRequestId!==this._activeRequestId
           };
+          if (this._activeRequestId != null && state.pendingRequestId === this._activeRequestId) state.pendingRequestId = null;
           throw new Error('gdserver /vnet returned HTTP ' + response.status + (detail ? ': ' + detail.slice(0,240) : ''));
         }
         if (payload.byteLength && this._activeRequestId != null) {
           state.acceptedRequestId = this._activeRequestId;
           state.lastFailure = null;
+          if (state.pendingRequestId === this._activeRequestId) state.pendingRequestId = null;
         }
         var incoming = new Uint8Array(await response.arrayBuffer());
         if (this._closed) return;
@@ -394,6 +398,7 @@ async function bodyOf(input,init,m){if(m==='GET'||m==='HEAD')return undefined;if
 function timeout(p,ms,label){var t;return Promise.race([p,new Promise(function(_,rej){t=setTimeout(function(){rej(new TypeError(label+' timed out'));},ms);})]).finally(function(){clearTimeout(t);});}
 function rawPairs(resp){var a=[];try{if(resp.headers&&resp.headers.forEach)resp.headers.forEach(function(v,k){a.push([k,v]);});}catch(e){}return a;}
 function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;i<a.length;i++)try{h.set(a[i][0],a[i][1]);}catch(e){}return h;}
+function stripCrossOriginCredentials(headers,from,to){if(from.origin===to.origin)return;Object.keys(headers).forEach(function(key){var name=String(key).toLowerCase();if(name==='authorization'||name==='proxy-authorization'||name==='cookie'||name==='cookie2')delete headers[key];});}
 function hostState(host){host=String(host||'').toLowerCase();return hostStates[host]||(hostStates[host]={payloadCount:0,acceptedRequestId:null,lastFailure:null});}
 function acquireHostLock(host){host=String(host||'').toLowerCase();var previous=hostLocks[host]||Promise.resolve(),releaseGate;var gate=new Promise(function(resolve){releaseGate=resolve;});var queued=previous.then(function(){return gate;});hostLocks[host]=queued;return previous.then(function(){var released=false;return function(){if(released)return;released=true;releaseGate();if(hostLocks[host]===queued)delete hostLocks[host];};});}
 function isAudioUrl(url){try{var u=new URL(url);return (u.hostname==='audio.ngfiles.com'||u.hostname==='audio-download.ngfiles.com')&&/\.mp3$/i.test(u.pathname);}catch(e){return false;}}
@@ -413,14 +418,16 @@ function wrapResponseBody(response,controller,signal,timeoutMs,validateLength,cl
 }
 async function relaySessionFetch(client,u,m,b,h,signal){
  var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
- if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
+ if(signal&&signal.aborted)throw signal.reason||new DOMException('The operation was aborted.','AbortError');
+ if(signal)signal.addEventListener('abort',abortFromCaller,{once:true});
  var timer=setTimeout(function(){controller.abort(new TypeError('gdserver VNET response headers timed out after 20000ms'));},20000);
  try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);var cleanupSignal=function(){if(signal)signal.removeEventListener('abort',abortFromCaller);};if(!response.body){cleanupSignal();return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href),cleanupSignal);}
  catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
 }
 async function wispSessionFetch(client,u,m,b,h,signal){
  var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
- if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
+ if(signal&&signal.aborted)throw signal.reason||new DOMException('The operation was aborted.','AbortError');
+ if(signal)signal.addEventListener('abort',abortFromCaller,{once:true});
  var timer=setTimeout(function(){controller.abort(new TypeError('WISP response headers timed out after 25000ms'));},25000);
  try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);var cleanupSignal=function(){if(signal)signal.removeEventListener('abort',abortFromCaller);};if(!response.body){cleanupSignal();return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href),cleanupSignal);}
  catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
@@ -469,13 +476,20 @@ function patchLibcurlTransferErrors(client){
    }catch(e){}
    endCallback(error);
   }
-  if(typeof AbortSignal!=='undefined'&&abortSignal instanceof AbortSignal){
+  if(abortSignal){
    abortHandler=function(){
     if(aborted)return;
     aborted=true;
     if(headersReceived)try{streamController.error(abortSignal.reason||new DOMException('The operation was aborted.','AbortError'));}catch(e){}
     realEndCallback(-1);
    };
+   if(abortSignal.aborted){
+    aborted=true;
+    cleanup();
+    try{streamController.error(abortSignal.reason||new DOMException('The operation was aborted.','AbortError'));}catch(e){}
+    endCallback(-1);
+    return 0;
+   }
    abortSignal.addEventListener('abort',abortHandler,{once:true});
   }
   function realDataCallback(newData){
@@ -498,8 +512,9 @@ async function getClient(forceNext){
 async function doFetch(input,init,target){
  init=init||{};var m=String(init.method||(input&&input.method)||'GET').toUpperCase(),u=new URL(target||((typeof input==='string')?input:input.url),document.baseURI);
  var b=await bodyOf(input,init,m),h=headerObj(init.headers!=null?init.headers:(input&&input.headers)),signal=init.signal;
+ if(signal&&signal.aborted)throw signal.reason||new DOMException('The operation was aborted.','AbortError');
  var relayEligible=u.protocol==='https:'&&(!u.port||u.port==='443')&&window.__gdRelayAllowedHost(u.hostname),workerResponse=null;
- if(!relayEligible&&typeof window.__gdWispXhrProxyFallback==='function'){try{workerResponse=await window.__gdWispXhrProxyFallback(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal},u.href);var ws=Number(workerResponse&&workerResponse.status)||0;if(ws>=200&&ws<300)return workerResponse;}catch(we){wispDiag('[gd-relay] Worker fallback failed for non-relay host:',we);}}
+ if(!relayEligible&&typeof window.__gdWispXhrProxyFallback==='function'){try{workerResponse=await window.__gdWispXhrProxyFallback(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal},u.href);var ws=Number(workerResponse&&workerResponse.status)||0;if(ws>=200&&ws<300||m!=='GET'&&m!=='HEAD')return workerResponse;}catch(we){if(m!=='GET'&&m!=='HEAD')throw markNoReplay(we);wispDiag('[gd-relay] Worker fallback failed for non-relay host:',we);}}
  if(relayEligible){
   var relayClient=null;
   var relayHealthy=await checkRelayHealth();
@@ -517,14 +532,14 @@ async function doFetch(input,init,target){
      var host=u.hostname.toLowerCase(),requestId=++requestSequence,release=await acquireHostLock(host);activeRequests[host]=requestId;
      var rp;
      try{rp=await relaySessionFetch(relayClient,u,m,b,h,signal);}
-     catch(re){var st=hostState(host),failure=st.lastFailure,rejected=failure&&failure.requestId===requestId&&failure.retrySafe===true,submitted=st.acceptedRequestId===requestId||(failure&&failure.requestId===requestId&&!failure.retrySafe);if(submitted&&!rejected)markNoReplay(re);throw re;}
+     catch(re){var st=hostState(host),failure=st.lastFailure,rejected=failure&&failure.requestId===requestId&&failure.retrySafe===true,submitted=st.pendingRequestId===requestId||st.acceptedRequestId===requestId||(failure&&failure.requestId===requestId&&!failure.retrySafe);if(submitted&&!rejected)markNoReplay(re);throw re;}
      finally{if(activeRequests[host]===requestId)delete activeRequests[host];release();}
      var ra=rawPairs(rp),rs=Number(rp.status)||0;
-     if(rs>=300&&rs<400){var locationHeader=null;ra.forEach(function(q){if(String(q[0]).toLowerCase()==='location')locationHeader=q[1];});if(locationHeader){if(rp.body)try{await rp.body.cancel();}catch(e){}var redirected=new URL(locationHeader,u);if(redirected.protocol!=='https:'||(redirected.port&&redirected.port!=='443')||!window.__gdRelayAllowedHost(redirected.hostname))throw new TypeError('gdserver redirect left the approved HTTPS host list');u=redirected;if(rs!==307&&rs!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}
+     if(rs>=300&&rs<400){var locationHeader=null;ra.forEach(function(q){if(String(q[0]).toLowerCase()==='location')locationHeader=q[1];});if(locationHeader){if(rp.body)try{await rp.body.cancel();}catch(e){}var redirected;try{redirected=new URL(locationHeader,u);}catch(redirectError){throw markNoReplay(new TypeError('Invalid gdserver redirect URL'));}if(redirected.protocol!=='https:'||(redirected.port&&redirected.port!=='443')||redirected.username||redirected.password||!window.__gdRelayAllowedHost(redirected.hostname))throw markNoReplay(new TypeError('gdserver redirect left the approved HTTPS host list'));stripCrossOriginCredentials(h,u,redirected);u=redirected;if(rs!==307&&rs!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}continue;}}
      relayFailureReason=null;window.__gdRelayAvailable=true;window.__gdRelayFailureReason='';window.__gdOnlineTransport='gdserver-vnet-primary';wispDiag('[gd-relay] request completed through VNET:',rs,u.href);
      return new Response(rs===204||rs===304||m==='HEAD'?null:rp.body,{status:rs,statusText:rp.statusText||'',headers:respHeaders(rp)});
     }
-    throw new TypeError('gdserver redirect limit exceeded');
+    throw markNoReplay(new TypeError('gdserver redirect limit exceeded'));
    }catch(re){
     if(signal&&signal.aborted)throw re;if(isNoReplay(re))throw re;
     relayFailureReason=re;relayClientPromise=null;window.__gdRelayClient=null;window.__gdRelayAvailable=false;window.__gdRelayFailureReason=String(re&&re.message||re);window.__gdOnlineTransport='wisp-fallback';
@@ -532,7 +547,7 @@ async function doFetch(input,init,target){
    }
   }
  }
- var lastErr=null;
+ var lastErr=null,wispRedirects=0;
  for(var hop=0;hop<WISP_POOL.length;hop++){
   var info;try{info=await getClient(hop>0);}catch(ie){lastErr=ie;continue;}
   var c=info.client,idx=info.index;
@@ -542,9 +557,10 @@ async function doFetch(input,init,target){
   }
   try{
    var p=await wispSessionFetch(c,u,m,b,h,signal),a=rawPairs(p),status=Number(p.status)||0;
-   if(status>=300&&status<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){if(p.body)try{await p.body.cancel();}catch(e){}u=new URL(loc,u);if(status!==307&&status!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}hop--;continue;}}
+   if(status>=300&&status<400){var loc=null;a.forEach(function(q){if(String(q[0]).toLowerCase()==='location')loc=q[1];});if(loc){if(p.body)try{await p.body.cancel();}catch(e){}var wispRedirect;try{wispRedirect=new URL(loc,u);}catch(redirectError){throw markNoReplay(new TypeError('Invalid WISP redirect URL'));}if(wispRedirect.protocol!=='https:'||(wispRedirect.port&&wispRedirect.port!=='443')||wispRedirect.username||wispRedirect.password||!eligible(wispRedirect.href))throw markNoReplay(new TypeError('WISP redirect left the approved HTTPS host list'));stripCrossOriginCredentials(h,u,wispRedirect);wispRedirects++;if(wispRedirects>5)throw markNoReplay(new TypeError('WISP redirect limit exceeded'));u=wispRedirect;if(status!==307&&status!==308){m='GET';b=undefined;delete h['Content-Type'];delete h['content-type'];}hop--;continue;}}
    window.__gdOnlineTransport='wisp-fallback';return new Response(status===204||status===304||m==='HEAD'?null:p.body,{status:status,statusText:p.statusText||'',headers:respHeaders(p)});
   }catch(we){
+   if(isNoReplay(we))throw we;
    if(we&&we.name==='AbortError')throw we;
    if(m!=='GET'&&m!=='HEAD'){delete wispProbeUntil[idx+'|'+u.origin];markNoReplay(we);throw we;}
    markBad(idx,30000,we);lastErr=we;
