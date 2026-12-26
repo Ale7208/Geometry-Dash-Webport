@@ -476,8 +476,7 @@ function patchLibcurlTransferErrors(client){
     if(headersReceived)try{streamController.error(abortSignal.reason||new DOMException('The operation was aborted.','AbortError'));}catch(e){}
     realEndCallback(-1);
    };
-   if(abortSignal.aborted)abortHandler();
-   else abortSignal.addEventListener('abort',abortHandler,{once:true});
+   abortSignal.addEventListener('abort',abortHandler,{once:true});
   }
   function realDataCallback(newData){
    if(!headersReceived){headersReceived=true;headersCallback(stream);}
