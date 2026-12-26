@@ -22,6 +22,9 @@ jobs:
         with:
           node-version: 22.x
 
+      - name: Run Node proxy regression tests
+        run: node --test proxy-server/server.test.mjs
+
       - name: Check JavaScript files and inline scripts
         run: |
           python3 <<'PY'
@@ -93,6 +96,18 @@ jobs:
                   print(result.stderr)
                   sys.exit(result.returncode)
               print(f"OK: inline script #{number} in index.html")
+              checked += 1
+
+          # Cloudflare Pages Functions use ESM .mjs modules.
+          for path in sorted(Path(".").rglob("*.mjs")):
+              if any(part in ("node_modules", ".git") for part in path.parts):
+                  continue
+              result = subprocess.run(["node", "--check", str(path)], text=True, capture_output=True)
+              if result.returncode:
+                  print(f"Syntax error in {path}:")
+                  print(result.stderr)
+                  sys.exit(result.returncode)
+              print(f"OK: {path}")
               checked += 1
 
           print(f"JavaScript syntax check passed ({checked} checks).")
