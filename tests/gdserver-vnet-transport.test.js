@@ -169,7 +169,10 @@ test('ambiguous transport errors are terminal for Fetch, XHR and Newgrounds song
 });
 
 test('Worker score fallback validates the actual request body', () => {
-  const workerFallback = onlineScript.slice(onlineScript.indexOf('window.__gdWispXhrProxyFallback'), onlineScript.indexOf('window.fetch=function(input,init)'));
+  const start = html.indexOf('window.__gdWispXhrProxyFallback=function');
+  const end = html.indexOf('window.fetch=function(input,init)', start);
+  const workerFallback = html.slice(start, end);
+  assert.ok(start >= 0 && end > start);
   assert.match(workerFallback, /fetchMissingScoreSession\(input,init\)/);
   assert.doesNotMatch(workerFallback, /fetchMissingScoreSession\(init&&init\.body\)/);
 });
@@ -185,6 +188,151 @@ test('HTTP responses from WISP do not cool down shared endpoints', () => {
   const wispRequest = onlineScript.slice(onlineScript.indexOf('for(var hop=0;hop<WISP_POOL.length;hop++)'), onlineScript.indexOf('if(workerResponse)return workerResponse'));
   assert.doesNotMatch(wispRequest, /markBad\(idx,.*status|markBad\(idx,wait/);
   assert.match(wispRequest, /if\(m!=='GET'&&m!=='HEAD'\)\{markNoReplay\(we\);throw we;\}/);
+});
+
+function loadOnlineManager(options = {}) {
+  const counters = { relayInit: 0, relayFetch: 0, wispInit: 0, wispFetch: 0, wispScriptLoads: 0 };
+  const window = {
+    __gdVnetHostState: Object.create(null),
+    __gdVnetActiveRequestByHost: Object.create(null),
+    __gdRelayAllowedHost: host => host === 'boomlings.com' || host.endsWith('.boomlings.com'),
+    __gdWispXhrProxyFallback: async () => new Response('worker fallback', { status: 200 }),
+    GDRelayWebSocket: function GDRelayWebSocket() {}
+  };
+  class RelayClient {
+    constructor(config) {
+      this.config = config;
+      this.ready = false;
+      this.session = {
+        fetch: async (url) => {
+          counters.relayFetch++;
+          const host = new URL(url).hostname;
+          const requestId = window.__gdVnetActiveRequestByHost[host];
+          const state = window.__gdVnetHostState[host] || (window.__gdVnetHostState[host] = {});
+          if (options.relayMode === 'safe-530') {
+            state.lastFailure = { requestId, status: 530, retrySafe: true };
+            throw new TypeError('simulated relay HTTP 530');
+          }
+          if (options.relayMode === 'ambiguous-502') {
+            state.acceptedRequestId = requestId;
+            state.lastFailure = { requestId, status: 502, retrySafe: false };
+            throw new TypeError('simulated relay HTTP 502');
+          }
+          if (options.relayMode === 'origin-403') return new Response('origin forbidden', { status: 403 });
+          return new Response('relay ok', { status: 200 });
+        }
+      };
+    }
+    async init() {
+      counters.relayInit++;
+      if (options.relayMode === 'init-fail') throw new Error('simulated VNET init failure');
+      this.ready = true;
+    }
+  }
+  class WispClient {
+    constructor(config) {
+      this.config = config;
+      this.ready = false;
+      this.session = {
+        fetch: async () => {
+          counters.wispFetch++;
+          if (options.wispMode === 'network-error') throw new TypeError('simulated WISP network failure');
+          if (options.wispMode === 'origin-403') return new Response('origin forbidden', { status: 403 });
+          return new Response('WISP ok', { status: 200 });
+        }
+      };
+    }
+    async init() { counters.wispInit++; this.ready = true; }
+  }
+  const relayNamespace = { LibcurlClient: RelayClient };
+  window.LibcurlTransport = relayNamespace;
+  const document = {
+    baseURI: 'https://gd-webport.pages.dev/',
+    createElement: () => ({}),
+    head: {
+      appendChild(script) {
+        counters.wispScriptLoads++;
+        window.LibcurlTransport = { LibcurlClient: WispClient };
+        script.onload();
+      }
+    }
+  };
+  class FakeXHR extends EventTarget {
+    open() {}
+    send() {}
+    setRequestHeader() {}
+    getResponseHeader() { return null; }
+    getAllResponseHeaders() { return ''; }
+    abort() {}
+  }
+  const context = {
+    window, document, location: { search: '' }, XMLHttpRequest: FakeXHR,
+    EventTarget, Event, MessageEvent, CloseEvent: globalThis.CloseEvent,
+    Blob, URL, URLSearchParams, ArrayBuffer, Uint8Array, TextEncoder, TextDecoder,
+    AbortController, DOMException, Response, Headers, ReadableStream,
+    Promise, Date, Math, Object, WeakSet, setTimeout, clearTimeout,
+    console
+  };
+  vm.runInNewContext(onlineScript, context, { filename: 'gd-online-transport-manager.js' });
+  return { window, counters, RelayClient, WispClient, relayNamespace };
+}
+
+test('HTTP 530 relay rejection falls back to an isolated WISP libcurl instance', async () => {
+  const h = loadOnlineManager({ relayMode: 'safe-530' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level search'
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'WISP ok');
+  assert.equal(h.counters.relayFetch, 1);
+  assert.equal(h.counters.wispFetch, 1);
+  assert.equal(h.counters.wispScriptLoads, 1);
+  assert.notEqual(h.RelayClient, h.WispClient);
+  assert.equal(h.window.LibcurlTransport, h.relayNamespace, 'the VNET global namespace must be restored after loading WISP');
+});
+
+test('a possibly submitted VNET request is never replayed through WISP', async () => {
+  const h = loadOnlineManager({ relayMode: 'ambiguous-502' });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search'
+    }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.relayFetch, 1);
+  assert.equal(h.counters.wispFetch, 0);
+  assert.equal(h.counters.wispScriptLoads, 0);
+});
+
+test('VNET initialization failure safely enters WISP fallback', async () => {
+  const h = loadOnlineManager({ relayMode: 'init-fail' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level search'
+  });
+  assert.equal(response.status, 200);
+  assert.equal(h.counters.relayFetch, 0);
+  assert.equal(h.counters.wispFetch, 1);
+});
+
+test('upstream HTTP 403 is returned without marking a WISP endpoint unhealthy', async () => {
+  const h = loadOnlineManager({ relayMode: 'init-fail', wispMode: 'origin-403' });
+  const response = await h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level search'
+  });
+  assert.equal(response.status, 403);
+  assert.equal(await response.text(), 'origin forbidden');
+  assert.equal(h.counters.wispFetch, 1);
+});
+
+test('a failed submitted WISP POST is not replayed to another endpoint', async () => {
+  const h = loadOnlineManager({ relayMode: 'init-fail', wispMode: 'network-error' });
+  await assert.rejects(
+    h.window.__gdWispFetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level search'
+    }),
+    error => h.window.__gdWispIsNoReplay(error)
+  );
+  assert.equal(h.counters.wispFetch, 1);
 });
 
 test('safe VNET initialization or relay rejection can fall back, but confirmed submission cannot replay', () => {
