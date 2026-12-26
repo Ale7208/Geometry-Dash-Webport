@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProxyHandler } from "../proxy-server/server.mjs";
+
+const base = "https://gd-webport-proxy.example/odproxy/";
+
+test("health endpoint responds without contacting an upstream", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () => { throw new Error("unexpected fetch"); } });
+  const response = await handler(new Request("https://proxy.example/healthz"));
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "ok");
+});
+
+test("maps OpenDash-style routes and preserves query, method, body and content type", async () => {
+  let captured;
+  const handler = createProxyHandler({ fetchImpl: async (url, init) => {
+    captured = { url, method: init.method, body: init.body, contentType: init.headers.get("content-type") };
+    return new Response("-1", { status: 200, headers: { "Content-Type": "text/plain" } });
+  }});
+  const response = await handler(new Request(base + "www.boomlings.com/database/getGJLevels21.php?type=0", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "Origin": "https://gd-webport.pages.dev" },
+    body: "gameVersion=22&binaryVersion=51",
+  }));
+  assert.equal(captured.url, "https://www.boomlings.com/database/getGJLevels21.php?type=0");
+  assert.equal(captured.method, "POST");
+  assert.equal(await new Response(captured.body).text(), "gameVersion=22&binaryVersion=51");
+  assert.equal(captured.contentType, "application/x-www-form-urlencoded");
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "-1");
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+});
+
+test("supports host-only paths and read-only GET requests", async () => {
+  let captured;
+  const handler = createProxyHandler({ fetchImpl: async (url, init) => {
+    captured = { url, method: init.method };
+    return new Response("ok");
+  }});
+  const response = await handler(new Request(base + "boomlings.com"));
+  assert.equal(captured.url, "https://boomlings.com/");
+  assert.equal(captured.method, "GET");
+  assert.equal(await response.text(), "ok");
+});
+
+test("rejects arbitrary hosts and host lookalikes before fetching", async () => {
+  let calls = 0;
+  const handler = createProxyHandler({ fetchImpl: async () => { calls++; return new Response("bad"); } });
+  for (const path of ["evil.test/a", "boomlings.com.evil.test/a", "evilboomlings.com/a"]) {
+    const response = await handler(new Request(base + path));
+    assert.equal(response.status, 403);
+  }
+  assert.equal(calls, 0);
+});
+
+test("accepts Geometry Dash and Newgrounds service subdomains", async () => {
+  const seen = [];
+  const handler = createProxyHandler({ fetchImpl: async (url) => { seen.push(new URL(url).hostname); return new Response("ok"); } });
+  for (const host of ["www.boomlings.com", "robtopgames.org", "audio.ngfiles.com", "www.newgrounds.com", "geometrydashfiles.b-cdn.net", "api.geode-sdk.org"]) {
+    const response = await handler(new Request(base + host + "/"));
+    assert.equal(response.status, 200, host);
+  }
+  assert.equal(seen.length, 6);
+});
+
+test("handles preflight for Pages previews and downloaded HTML", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () => { throw new Error("preflight reached upstream"); } });
+  for (const origin of ["https://gd-webport.pages.dev", "https://feat-preview.gd-webport.pages.dev", "null"]) {
+    const response = await handler(new Request(base + "www.boomlings.com/test.php", {
+      method: "OPTIONS",
+      headers: { Origin: origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" },
+    }));
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+    assert.match(response.headers.get("access-control-allow-methods"), /POST/);
+  }
+});
+
+test("rejects unrelated browser origins", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () => new Response("unexpected") });
+  const response = await handler(new Request(base + "www.boomlings.com/", {
+    headers: { Origin: "https://attacker.example" },
+  }));
+  assert.equal(response.status, 403);
+  assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
+test("follows redirects only within the allowed host list", async () => {
+  const calls = [];
+  const handler = createProxyHandler({ fetchImpl: async (url, init) => {
+    calls.push({ url, method: init.method });
+    if (calls.length === 1) return new Response(null, { status: 302, headers: { Location: "/database/next.php" } });
+    return new Response("redirected");
+  }});
+  const response = await handler(new Request(base + "www.boomlings.com/database/start.php", { method: "POST", body: "x=1" }));
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "redirected");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://www.boomlings.com/database/next.php");
+  assert.equal(calls[1].method, "GET");
+});
+
+test("blocks redirects to unapproved hosts", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () =>
+    new Response(null, { status: 302, headers: { Location: "https://attacker.example/collect" } })
+  });
+  const response = await handler(new Request(base + "www.boomlings.com/start.php"));
+  assert.equal(response.status, 502);
+  assert.match(await response.text(), /redirect target is not allowed/i);
+});
+
+test("does not forward browser cookies or origin headers upstream", async () => {
+  let captured;
+  const handler = createProxyHandler({ fetchImpl: async (url, init) => {
+    captured = init.headers;
+    return new Response("ok");
+  }});
+  await handler(new Request(base + "www.boomlings.com/", {
+    headers: { Cookie: "session=private", Origin: "https://gd-webport.pages.dev", Referer: "https://gd-webport.pages.dev/" },
+  }));
+  assert.equal(captured.has("cookie"), false);
+  assert.equal(captured.has("origin"), false);
+  assert.equal(captured.has("referer"), false);
+});
+
+test("preserves upstream status and safe headers while removing cookies", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () => new Response("upstream error", {
+    status: 503,
+    headers: { "Content-Type": "text/plain", "X-Upstream": "yes", "Set-Cookie": "session=private" },
+  }) });
+  const response = await handler(new Request(base + "www.boomlings.com/"));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("x-upstream"), "yes");
+  assert.equal(response.headers.get("set-cookie"), null);
+});
