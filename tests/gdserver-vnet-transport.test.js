@@ -182,6 +182,62 @@ test('VNET and WISP use isolated libcurl bundles and request-scoped relay state'
   assert.doesNotMatch(transportScript, /__gdVnetPayloadCount/);
 });
 
+test('libcurl transfer completion errors are propagated to response body readers', async () => {
+  const start = onlineScript.indexOf('function patchLibcurlTransferErrors');
+  assert.notEqual(start, -1, 'transfer error patch must exist');
+  const end = onlineScript.indexOf('\\nfunction ', start + 10);
+  assert.notEqual(end, -1, 'transfer error patch must have a following top-level function');
+  const patchSource = onlineScript.slice(start, end);
+  const patch = vm.runInNewContext(patchSource + '\\npatchLibcurlTransferErrors', {
+    ReadableStream, AbortSignal, DOMException, TypeError
+  });
+  let callbacks;
+  const session = {
+    create_request(url, data, end, headers) {
+      callbacks = { data, end, headers };
+      return 1;
+    },
+    stream_response() { throw new Error('the patched method should replace this'); }
+  };
+  patch({ session });
+  let responseBody;
+  let completionCode;
+  session.stream_response('https://audio.ngfiles.com/song.mp3', body => {
+    responseBody = body;
+  }, code => {
+    completionCode = code;
+  });
+  const reader = responseBody && responseBody.getReader();
+  callbacks.data(Uint8Array.of(1, 2, 3));
+  callbacks.end(56);
+  const first = await reader.read();
+  assert.deepEqual(Array.from(first.value), [1, 2, 3]);
+  await assert.rejects(reader.read(), /libcurl transfer failed with error code 56/);
+  assert.equal(completionCode, 56);
+  assert.equal(session.__gdTransferErrorsPatched, true);
+});
+
+test('libcurl successful transfer completion closes the response body normally', async () => {
+  const start = onlineScript.indexOf('function patchLibcurlTransferErrors');
+  const end = onlineScript.indexOf('\\nfunction ', start + 10);
+  const patch = vm.runInNewContext(onlineScript.slice(start, end) + '\\npatchLibcurlTransferErrors', {
+    ReadableStream, AbortSignal, DOMException, TypeError
+  });
+  let callbacks;
+  const session = {
+    create_request(url, data, end) { callbacks = { data, end }; return 1; },
+    stream_response() {}
+  };
+  patch({ session });
+  let responseBody;
+  session.stream_response('https://audio.ngfiles.com/song.mp3', body => { responseBody = body; }, () => {});
+  const reader = responseBody.getReader();
+  callbacks.data(Uint8Array.of(4, 5, 6));
+  callbacks.end(0);
+  assert.deepEqual(Array.from((await reader.read()).value), [4, 5, 6]);
+  assert.equal((await reader.read()).done, true);
+});
+
 test('ambiguous transport errors are terminal for Fetch, XHR and Newgrounds song refresh', () => {
   assert.match(onlineScript, /if\(isNoReplay\(re\)\)throw re/);
   assert.match(onlineScript, /if\(isNoReplay\(e\)\)/);
