@@ -25,6 +25,9 @@ jobs:
       - name: Run OpenDash-compatible proxy regression tests
         run: node --test tests/odproxy.test.mjs
 
+      - name: Run Node proxy regression tests
+        run: node --test proxy-server/server.test.mjs
+
       - name: Check JavaScript files and inline scripts
         run: |
           python3 <<'PY'
