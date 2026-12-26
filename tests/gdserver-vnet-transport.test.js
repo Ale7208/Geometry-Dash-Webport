@@ -124,8 +124,8 @@ test('ambiguous VNET failures are not replayed through WISP or the XHR Worker fa
   assert.ok(transportScript.includes('if (payload.byteLength) window.__gdVnetPayloadCount ='));
   assert.ok(onlineScript.includes('relayPayloadCount=Number(window.__gdVnetPayloadCount)||0'));
   assert.ok(onlineScript.includes('if((Number(window.__gdVnetPayloadCount)||0)>relayPayloadCount)'));
-  assert.ok(onlineScript.includes('e.__gdVnetNoReplay=true'));
-  const noReplayGuard = onlineScript.indexOf('if(e&&e.__gdVnetNoReplay)');
+  assert.ok(onlineScript.includes('markNoReplay(e);throw e;'));
+  const noReplayGuard = onlineScript.indexOf('if(isNoReplay(e))');
   const xhrWorkerFallback = onlineScript.indexOf("window.__gdWispXhrProxyFallback==='function'", onlineScript.indexOf('async function finish(x,s,b)'));
   assert.ok(noReplayGuard >= 0 && xhrWorkerFallback > noReplayGuard, 'XHR must stop before its Worker fallback after an ambiguous VNET failure');
 });
