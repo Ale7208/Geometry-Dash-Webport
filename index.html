@@ -437,6 +437,18 @@ function loadWispLibcurlClient(){
  });
  return wispLibraryPromise;
 }
+async function checkRelayHealth(){
+ var fetcher=window.__gdVnetNativeFetch;
+ if(typeof fetcher!=='function')return false;
+ var controller=new AbortController(),timer=setTimeout(function(){controller.abort(new TypeError('gdserver health check timed out'));},5000);
+ try{
+  var response=await fetcher('https://gdserver.chedar.dev/healthz',{method:'GET',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+  var healthy=response.status===200;
+  if(response.body)try{await response.body.cancel();}catch(e){}
+  return healthy;
+ }catch(error){wispDiag('[gd-relay] health check failed; using WISP for this request:',error);return false;}
+ finally{clearTimeout(timer);}
+}
 function markBad(idx,ms,why){clientCooldownUntil[idx]=Date.now()+ms;clientFailures[idx]++;wispDiag('[gd-wisp] cooling down '+WISP_POOL[idx]+' for '+Math.round(ms/1000)+'s:',why);}
 function nextWispIndex(skipCurrent){var now=Date.now(),start=skipCurrent?((currentWispIndex+1)%WISP_POOL.length):currentWispIndex;for(var n=0;n<WISP_POOL.length;n++){var idx=(start+n)%WISP_POOL.length;if(clientCooldownUntil[idx]<=now)return idx;}return -1;}
 async function createRelayClient(){if(typeof RelayLibcurlClient!=='function')throw new Error('LibcurlTransport.LibcurlClient unavailable');if(typeof window.GDRelayWebSocket!=='function')throw new Error('gdserver VNET transport unavailable');var c=new RelayLibcurlClient({wisp:RELAY_WS_URL,websocket:RELAY_WS_URL,transport:window.GDRelayWebSocket,connections:[60,50,1]});await timeout(c.init(),20000,'gdserver VNET initialization');if(!c.ready)throw new Error('gdserver VNET transport is not ready');window.__gdRelayClient=c;window.__gdRelayAvailable=true;wispDiag('[gd-relay] VNET transport ready:',RELAY_WS_URL);return c;}
@@ -453,7 +465,15 @@ async function doFetch(input,init,target){
  var relayEligible=u.protocol==='https:'&&(!u.port||u.port==='443')&&window.__gdRelayAllowedHost(u.hostname),workerResponse=null;
  if(!relayEligible&&typeof window.__gdWispXhrProxyFallback==='function'){try{workerResponse=await window.__gdWispXhrProxyFallback(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:signal},u.href);var ws=Number(workerResponse&&workerResponse.status)||0;if(ws>=200&&ws<300)return workerResponse;}catch(we){wispDiag('[gd-relay] Worker fallback failed for non-relay host:',we);}}
  if(relayEligible){
-  var relayClient=null;try{relayClient=await getRelayClient();}catch(initError){relayFailureReason=initError;window.__gdRelayAvailable=false;window.__gdRelayFailureReason=String(initError&&initError.message||initError);wispDiag('[gd-relay] VNET initialization failed before submission; using WISP:',initError);}
+  var relayClient=null;
+  var relayHealthy=await checkRelayHealth();
+  if(relayHealthy){
+   try{relayClient=await getRelayClient();}catch(initError){relayFailureReason=initError;window.__gdRelayAvailable=false;window.__gdRelayFailureReason=String(initError&&initError.message||initError);wispDiag('[gd-relay] VNET initialization failed before submission; using WISP:',initError);}
+  }else{
+   relayFailureReason=new TypeError('gdserver /healthz is unavailable or blocked by CORS');
+   relayClientPromise=null;window.__gdRelayClient=null;window.__gdRelayAvailable=false;
+   window.__gdRelayFailureReason=relayFailureReason.message;
+  }
   if(relayClient){
    try{
     for(var redirects=0;redirects<6;redirects++){
