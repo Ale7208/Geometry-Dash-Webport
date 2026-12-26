@@ -31,6 +31,25 @@ test("maps OpenDash-style routes and preserves query, method, body and content t
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
 });
 
+test("routes approved requests through OpenDash when configured as the upstream", async () => {
+  let captured;
+  const handler = createProxyHandler({ upstreamMode: "opendash", fetchImpl: async (url, init) => {
+    captured = { url, origin: init.headers.get("origin"), referer: init.headers.get("referer"), method: init.method };
+    return new Response("-1", { status: 200 });
+  }});
+  const response = await handler(new Request(base + "www.boomlings.com/database/getGJLevels21.php?type=0", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "gameVersion=22",
+  }));
+  assert.equal(captured.url, "https://opendashweb.com/odproxy/www.boomlings.com/database/getGJLevels21.php?type=0");
+  assert.equal(captured.origin, "https://opendashweb.com");
+  assert.equal(captured.referer, "https://opendashweb.com/");
+  assert.equal(captured.method, "POST");
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "-1");
+});
+
 test("supports host-only paths and read-only GET requests", async () => {
   let captured;
   const handler = createProxyHandler({ fetchImpl: async (url, init) => {
