@@ -397,11 +397,11 @@ function respHeaders(resp){var h=new Headers();var a=rawPairs(resp);for(var i=0;
 function hostState(host){host=String(host||'').toLowerCase();return hostStates[host]||(hostStates[host]={payloadCount:0,acceptedRequestId:null,lastFailure:null});}
 function acquireHostLock(host){host=String(host||'').toLowerCase();var previous=hostLocks[host]||Promise.resolve(),releaseGate;var gate=new Promise(function(resolve){releaseGate=resolve;});var queued=previous.then(function(){return gate;});hostLocks[host]=queued;return previous.then(function(){var released=false;return function(){if(released)return;released=true;releaseGate();if(hostLocks[host]===queued)delete hostLocks[host];};});}
 function isAudioUrl(url){try{var u=new URL(url);return (u.hostname==='audio.ngfiles.com'||u.hostname==='audio-download.ngfiles.com')&&/\.mp3$/i.test(u.pathname);}catch(e){return false;}}
-function wrapResponseBody(response,controller,signal,timeoutMs,validateLength){
+function wrapResponseBody(response,controller,signal,timeoutMs,validateLength,cleanupExternal){
  if(!response||!response.body||typeof response.body.getReader!=='function')return response;
  var reader=response.body.getReader(),encoding=(response.headers.get('content-encoding')||'').toLowerCase(),lengthText=response.headers.get('content-length');
  var expected=validateLength&&!encoding&&/^\d+$/.test(lengthText||'')?Number(lengthText):null,total=0,finished=false,streamController=null,timer=null;
- function cleanup(){if(timer!==null)clearTimeout(timer);timer=null;if(signal)signal.removeEventListener('abort',onAbort);}
+ function cleanup(){if(timer!==null)clearTimeout(timer);timer=null;if(signal)signal.removeEventListener('abort',onAbort);if(cleanupExternal)cleanupExternal();}
  function fail(error,terminal){if(finished)return;finished=true;if(terminal&&!(signal&&signal.aborted))markNoReplay(error);try{var p=reader.cancel(error);if(p&&p.catch)p.catch(function(){});}catch(e){}try{if(controller&&!controller.signal.aborted)controller.abort(error);}catch(e){}cleanup();try{if(streamController)streamController.error(error);}catch(e){}}
  function onAbort(){fail(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'),false);}
  var stream=new ReadableStream({
@@ -415,14 +415,14 @@ async function relaySessionFetch(client,u,m,b,h,signal){
  var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
  if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
  var timer=setTimeout(function(){controller.abort(new TypeError('gdserver VNET response headers timed out after 20000ms'));},20000);
- try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);if(!response.body){if(signal)signal.removeEventListener('abort',abortFromCaller);return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href));}
+ try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);var cleanupSignal=function(){if(signal)signal.removeEventListener('abort',abortFromCaller);};if(!response.body){cleanupSignal();return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href),cleanupSignal);}
  catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
 }
 async function wispSessionFetch(client,u,m,b,h,signal){
  var controller=new AbortController(),abortFromCaller=function(){controller.abort(signal&&signal.reason||new DOMException('The operation was aborted.','AbortError'));};
  if(signal){if(signal.aborted)abortFromCaller();else signal.addEventListener('abort',abortFromCaller,{once:true});}
  var timer=setTimeout(function(){controller.abort(new TypeError('WISP response headers timed out after 25000ms'));},25000);
- try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);if(!response.body){if(signal)signal.removeEventListener('abort',abortFromCaller);return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href));}
+ try{var response=await client.session.fetch(u.href,{method:m,headers:h,body:b,redirect:'manual',signal:controller.signal});clearTimeout(timer);var cleanupSignal=function(){if(signal)signal.removeEventListener('abort',abortFromCaller);};if(!response.body){cleanupSignal();return response;}return wrapResponseBody(response,controller,signal,isAudioUrl(u.href)?120000:30000,isAudioUrl(u.href),cleanupSignal);}
  catch(e){clearTimeout(timer);if(signal)signal.removeEventListener('abort',abortFromCaller);throw e;}
 }
 function loadWispLibcurlClient(){
@@ -1050,7 +1050,7 @@ window.__gdWispFetch = async function(input, init, target) {
       }
     } catch (_) {}
 
-    var songController = new AbortController();
+    var songSignal = (init && init.signal) || (input && input.signal) || undefined;
     var firstResponse = null;
       var firstError = null;
 
@@ -1058,11 +1058,11 @@ window.__gdWispFetch = async function(input, init, target) {
         firstResponse = await onlineFetch(mp3Url, {
           method: method,
           headers: cleanHeaders,
-          signal: songController.signal
+          signal: songSignal
         });
       } catch (error) {
         if (window.__gdWispIsNoReplay && window.__gdWispIsNoReplay(error)) throw error;
-        if (init && init.signal && init.signal.aborted) throw error;
+        if (songSignal && songSignal.aborted) throw error;
         firstError = error;
       }
 
@@ -1084,7 +1084,7 @@ window.__gdWispFetch = async function(input, init, target) {
       firstResponse = await onlineFetch(mp3Url, {
         method: method,
         headers: cleanHeaders,
-        signal: songController.signal
+        signal: songSignal
       });
 
       if (!firstResponse || firstResponse.status >= 400) {
