@@ -24,7 +24,9 @@ function loadTransport(fetchImpl) {
     Promise, Date, Math
   };
   vm.runInNewContext(transportScript, context, { filename: 'gd-vnet-relay-transport.js' });
-  return window.GDRelayWebSocket;
+  const Transport = window.GDRelayWebSocket;
+  Transport.__testWindow = window;
+  return Transport;
 }
 
 test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async () => {
@@ -49,7 +51,23 @@ test('VNET adapter sends raw TCP bytes to /vnet and emits returned bytes', async
   assert.equal(calls[0].init.headers['X-Vnet-Port'], '443');
   assert.ok(calls[0].init.headers['X-Vnet-Host'].startsWith('www.boomlings.com#raw.tcp.443.'));
   assert.deepEqual(Array.from(new Uint8Array(calls[0].init.body)), [1, 2, 3]);
+  assert.equal(Transport.__testWindow.__gdVnetPayloadCount, 1);
   socket.close();
+});
+
+test('VNET counts submitted bytes even when the relay fetch fails', async () => {
+  const Transport = loadTransport(async () => { throw new TypeError('simulated network failure'); });
+  const socket = new Transport('wss://gdserver.chedar.dev/ws/www.boomlings.com:443');
+  const opened = new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
+  const failed = new Promise(resolve => socket.addEventListener('error', resolve, { once: true }));
+  await opened;
+  socket.send(Uint8Array.of(4, 5, 6));
+  await Promise.race([
+    failed,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('expected VNET failure')), 1000))
+  ]);
+  assert.equal(Transport.__testWindow.__gdVnetPayloadCount, 1);
+  assert.equal(socket.readyState, socket.CLOSED);
 });
 
 test('VNET adapter accepts approved Geometry Dash and Newgrounds TLS hosts', async () => {
@@ -101,6 +119,16 @@ const onlineContentStart = html.indexOf('>', onlineScriptStart) + 1;
 const onlineScriptEnd = html.indexOf('</script>', onlineContentStart);
 assert.notEqual(onlineScriptEnd, -1, 'online transport manager script must close');
 const onlineScript = html.slice(onlineContentStart, onlineScriptEnd);
+
+test('ambiguous VNET failures are not replayed through WISP or the XHR Worker fallback', () => {
+  assert.ok(transportScript.includes('if (payload.byteLength) window.__gdVnetPayloadCount ='));
+  assert.ok(onlineScript.includes('relayPayloadCount=Number(window.__gdVnetPayloadCount)||0'));
+  assert.ok(onlineScript.includes('if((Number(window.__gdVnetPayloadCount)||0)>relayPayloadCount)'));
+  assert.ok(onlineScript.includes('e.__gdVnetNoReplay=true'));
+  const noReplayGuard = onlineScript.indexOf('if(e&&e.__gdVnetNoReplay)');
+  const xhrWorkerFallback = onlineScript.indexOf("window.__gdWispXhrProxyFallback==='function'", onlineScript.indexOf('async function finish(x,s,b)'));
+  assert.ok(noReplayGuard >= 0 && xhrWorkerFallback > noReplayGuard, 'XHR must stop before its Worker fallback after an ambiguous VNET failure');
+});
 
 test('a new eligible online request retries VNET after an earlier failure', () => {
   assert.match(onlineScript, /if\(relayEligible\)\{window\.__gdRelayDisabled=false;try\{var relayClient=await getRelayClient\(\)/);
