@@ -106,7 +106,18 @@ async function fetchRedirects(fetchImpl,initialUrl,method,headers,body,signal) {
     target=next;
   }
 }
-export function createProxyHandler({fetchImpl=globalThis.fetch}={}) {
+export function createProxyHandler({fetchImpl=globalThis.fetch,upstreamMode=process.env.UPSTREAM_MODE||"direct"}={}) {
+  if(!["direct","opendash"].includes(upstreamMode))throw new TypeError("UPSTREAM_MODE must be direct or opendash");
+  const selectedFetch=upstreamMode==="opendash"
+    ? (url,init)=>{
+        const target=new URL(url);
+        const bridgeUrl="https://opendashweb.com/odproxy/"+target.hostname+target.pathname+target.search;
+        const headers=new Headers(init.headers);
+        headers.set("Origin","https://opendashweb.com");
+        headers.set("Referer","https://opendashweb.com/");
+        return fetchImpl(bridgeUrl,{...init,headers});
+      }
+    : fetchImpl;
   return async function handle(request) {
     const incoming=new URL(request.url);
     if(incoming.pathname==="/healthz"&&(request.method==="GET"||request.method==="HEAD"))return new Response(request.method==="HEAD"?null:"ok",{status:200,headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"}});
@@ -123,7 +134,7 @@ export function createProxyHandler({fetchImpl=globalThis.fetch}={}) {
     try{body=request.method==="GET"||request.method==="HEAD"?undefined:await readBody(request);}
     catch(error){if(error instanceof RangeError)return errorResponse("Request body is too large.",413,request);throw error;}
     try{
-      const upstream=await fetchRedirects(fetchImpl,target,request.method,requestHeaders(request),body,request.signal);
+      const upstream=await fetchRedirects(selectedFetch,target,request.method,requestHeaders(request),body,request.signal);
       return new Response([204,205,304].includes(upstream.status)?null:upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:responseHeaders(upstream,request)});
     }catch(error){
       if(request.signal.aborted||error?.name==="AbortError")throw error;
