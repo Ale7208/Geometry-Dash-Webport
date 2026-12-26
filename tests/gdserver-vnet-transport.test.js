@@ -207,8 +207,8 @@ test('libcurl transfer completion errors are propagated to response body readers
   }, code => {
     completionCode = code;
   });
-  const reader = responseBody && responseBody.getReader();
   callbacks.data(Uint8Array.of(1, 2, 3));
+  const reader = responseBody.getReader();
   callbacks.end(56);
   const first = await reader.read();
   assert.deepEqual(Array.from(first.value), [1, 2, 3]);
@@ -231,8 +231,8 @@ test('libcurl successful transfer completion closes the response body normally',
   patch({ session });
   let responseBody;
   session.stream_response('https://audio.ngfiles.com/song.mp3', body => { responseBody = body; }, () => {});
-  const reader = responseBody.getReader();
   callbacks.data(Uint8Array.of(4, 5, 6));
+  const reader = responseBody.getReader();
   callbacks.end(0);
   assert.deepEqual(Array.from((await reader.read()).value), [4, 5, 6]);
   assert.equal((await reader.read()).done, true);
