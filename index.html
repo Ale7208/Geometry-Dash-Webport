@@ -441,23 +441,34 @@ async function __gdNgProxySongFetch(target, init) {
   if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
 
   for (var i = 0; i < candidates.length; i++) {
+    var controller = new AbortController();
+    var callerSignal = init && init.signal;
+    var onCallerAbort = function () { try { controller.abort(callerSignal.reason); } catch (_) { controller.abort(); } };
+    if (callerSignal) {
+      if (callerSignal.aborted) onCallerAbort();
+      else callerSignal.addEventListener('abort', onCallerAbort, {once:true});
+    }
+    var timer = setTimeout(function () { try { controller.abort(); } catch (_) {} }, 25000);
     try {
       var response = await fallback(candidates[i], {
         method: 'GET',
         headers: Object.fromEntries(__gdNgSongHeaders(init)),
         redirect: 'follow',
         credentials: 'omit',
-        signal: init && init.signal ? init.signal : undefined
+        signal: controller.signal
       }, candidates[i]);
       if (__gdNgLooksLikeSongResponse(response)) return response;
     } catch (e) {
       if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] proxy CDN attempt failed for ' + candidates[i] + ':', e);
+    } finally {
+      clearTimeout(timer);
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
     }
   }
   return null;
 }
 
-async function __gdNgSongFetch(target, init) {
+async function __gdNgSongFetch(target, init, allowWisp) {
   var nativeResponse = await __gdNgNativeSongFetch(target, init);
   if (nativeResponse) return nativeResponse;
 
@@ -467,6 +478,7 @@ async function __gdNgSongFetch(target, init) {
      used by the webport's generic WISP fallback, not a new third-party mirror. */
   var proxyResponse = await __gdNgProxySongFetch(target, init);
   if (proxyResponse) return proxyResponse;
+  if (allowWisp === false) return null;
 
   var canonical = __gdNgCleanMp3Url(target);
   var alternate = __gdNgAlternateMp3Url(canonical);
@@ -480,7 +492,7 @@ async function __gdNgSongFetch(target, init) {
        Newgrounds CDN hostnames here gives a second server-side TLS route before
        declaring the song unavailable. */
     try {
-      var response = await __gdOriginalBeforeSongCapture(candidates[i], init, candidates[i]);
+      var response = await __gdNgOriginalBeforeSongCapture(candidates[i], init, candidates[i]);
       if (__gdNgLooksLikeSongResponse(response)) return response;
     } catch (e) {
       if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] WISP CDN attempt failed for ' + candidates[i] + ':', e);
@@ -489,9 +501,15 @@ async function __gdNgSongFetch(target, init) {
   return null;
 }
 
+function __gdNgIsCompleteSongResponse(response) {
+  try {
+    return !!response && response.status === 200 &&
+      !(response.headers && response.headers.get && response.headers.get('content-range'));
+  } catch (_) { return false; }
+}
 function __gdNgCaptureSuccessfulSongResponse(response, songId) {
   try {
-    if (!response || !response.ok || typeof window.__gdStoreSongBytes !== 'function') return;
+    if (!__gdNgIsCompleteSongResponse(response) || typeof window.__gdStoreSongBytes !== 'function') return;
     response.clone().arrayBuffer().then(function (ab) {
       if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(songId, ab);
     }).catch(function(){});
@@ -640,7 +658,7 @@ __gdNgWispWithSongCapture = async function(input, init, target) {
     var captureId = audioIdMatch ? audioIdMatch[1] : legacyId;
     var ct = response && response.headers ? String(response.headers.get('content-type') || '').toLowerCase() : '';
     var looksLikeSong = !!captureId && (ct.indexOf('audio') >= 0 || /\/audio\/download\//i.test(rawTarget) || /\.(?:mp3|ogg)(?:[?#]|$)/i.test(rawTarget));
-    if (looksLikeSong && response && response.ok && typeof window.__gdStoreSongBytes === 'function') {
+    if (looksLikeSong && __gdNgIsCompleteSongResponse(response) && typeof window.__gdStoreSongBytes === 'function') {
       response.clone().arrayBuffer().then(function (ab) {
         if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(captureId, ab);
       }).catch(function(){});
@@ -684,7 +702,8 @@ window.__gdWispFetch = __gdNgWispWithSongCapture;
               var audioIdMatch = /(?:^|\/)(\d{5,})(?:_[^\/?#]*)?\.(?:mp3|ogg)(?:[?#]|$)/i.exec(target);
               var legacyAudioId = __gdNgSongId(target);
               var audioId = audioIdMatch ? audioIdMatch[1] : legacyAudioId;
-              if (audioId && xhr.status >= 200 && xhr.status < 300 &&
+              if (audioId && xhr.status === 200 &&
+                  !(xhr.getResponseHeader && xhr.getResponseHeader('content-range')) &&
                   typeof window.__gdStoreSongBytes === 'function') {
                 var xr = xhr.response;
                 if (xr instanceof ArrayBuffer) {
@@ -968,9 +987,10 @@ window.__gdWispFetch = async function(input, init, target) {
     /* Transport order is centralized here: hosted-origin native fetch (when
        CORS permits) -> existing project proxy pool -> WISP/libcurl across both
        official Newgrounds CDN hosts. file:// skips native fetch automatically. */
-    var songNetworkDownload = await __gdNgSongFetch(mp3Url, init);
+    var songNetworkDownload = await __gdNgSongFetch(mp3Url, init, false);
     if (songNetworkDownload && songNetworkDownload.status >= 200 && songNetworkDownload.status < 300) {
       __gdNgCaptureSuccessfulSongResponse(songNetworkDownload, songId);
+      try { (window.__gdNgRefreshTries || new Map()).delete(songId); } catch (_) {}
       return songNetworkDownload;
     }
     /* Never pass the game's AbortSignal into unrelated shared WISP work.
@@ -1010,48 +1030,16 @@ window.__gdWispFetch = async function(input, init, target) {
       (window.__gdNgRefreshTries = new Map());
     var refreshes = refreshTries.get(songId) || 0;
     for (var dlTry = 0; ; dlTry++) {
-      var candidates = [mp3Url];
-      var alternateUrl = __gdNgAlternateMp3Url(mp3Url);
-      if (alternateUrl && candidates.indexOf(alternateUrl) < 0) candidates.push(alternateUrl);
-      var res = null;
-      var lastStaleStatus = 0;
-      for (var ci = 0; ci < candidates.length; ci++) {
-        var candidate = candidates[ci];
-        var songController = new AbortController();
-        var songTimer = setTimeout(function() {
-          try { songController.abort(); } catch (_) {}
-        }, 60000);
-        try {
-          /* Use the existing libcurl/WISP transport with the canonical CDN URL.
-             Do not rewrite the destination into a proxy hostname. */
-          res = await __gdNgOriginalBeforeSongCapture(candidate, {
-            method: method,
-            headers: cleanHeaders,
-            signal: songController.signal
-          }, candidate);
-        } catch (candidateError) {
-          res = null;
-          if (ci === candidates.length - 1) throw candidateError;
-          continue;
-        } finally {
-          clearTimeout(songTimer);
-        }
-        if (res && res.status >= 200 && res.status < 300) {
-          try { refreshTries.delete(songId); } catch (_) {}
-          try {
-            if (typeof window.__gdStoreSongBytes === 'function') {
-              res.clone().arrayBuffer().then(function (ab) {
-                if (ab && ab.byteLength >= 16 * 1024) window.__gdStoreSongBytes(songId, ab);
-              }).catch(function(){});
-            }
-          } catch (_) {}
-          return res;
-        }
-        if (res && (res.status === 403 || res.status === 404 || res.status === 410)) {
-          lastStaleStatus = res.status;
-          continue;
-        }
-        if (ci === candidates.length - 1) break;
+      /* __gdNgSongFetch already tried the isolated native and proxy transports.
+         Keep its stale HTTP response for metadata invalidation; never retry it
+         through the shared WISP pool used by unrelated online requests. */
+      var res = songNetworkDownload;
+      var lastStaleStatus = res && (res.status === 403 || res.status === 404 || res.status === 410)
+        ? res.status : 0;
+      if (res && res.status >= 200 && res.status < 300) {
+        try { refreshTries.delete(songId); } catch (_) {}
+        __gdNgCaptureSuccessfulSongResponse(res, songId);
+        return res;
       }
       var stale = lastStaleStatus === 403 || lastStaleStatus === 404 || lastStaleStatus === 410;
       if (stale) {
@@ -1065,7 +1053,7 @@ window.__gdWispFetch = async function(input, init, target) {
           if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] song ' + songId +
             ' CDN URL answered HTTP ' + lastStaleStatus + ' - refreshing song metadata');
           mp3Url = await __gdNgResolveSong(songId, true);
-          var refreshedSongNetworkDownload = await __gdNgSongFetch(mp3Url, init);
+          var refreshedSongNetworkDownload = await __gdNgSongFetch(mp3Url, init, false);
           if (refreshedSongNetworkDownload && refreshedSongNetworkDownload.status >= 200 && refreshedSongNetworkDownload.status < 300) {
             __gdNgCaptureSuccessfulSongResponse(refreshedSongNetworkDownload, songId);
             try { refreshTries.delete(songId); } catch (_) {}
@@ -1086,7 +1074,7 @@ window.__gdWispFetch = async function(input, init, target) {
       console.warn('[gd-ng-resolver] song ' + songId + ' download failed: HTTP ' +
         String(res ? res.status : 0) + ' from ' + String(mp3Url).slice(0, 120) +
         (stale ? ' (URL invalidated; a later attempt resolves fresh)' : ''));
-      return res;
+      return res || new Response('', { status: 404, statusText: 'Not Found' });
     }
   } catch (error) {
     /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
@@ -1609,6 +1597,7 @@ ensureTimer();
         for (var nameIndex = 0; nameIndex < removedNames.length; ++nameIndex)
           names[removedNames[nameIndex]] = true;
       }
+      if (window.__gdSongClearAll) await window.__gdSongClearAll();
       var count = Object.keys(names).length;
       alert('Deleted ' + count + ' downloaded song' +
         (count === 1 ? '.' : 's.'));
@@ -1983,7 +1972,7 @@ ensureTimer();
   }
   function buildMenu() {
     var style = document.createElement('style');
-    style.textContent = '#gdUtilityMenu{position:fixed;top:14px;right:14px;z-index:70;width:min(270px,calc(100vw - 28px));box-sizing:border-box;padding:14px;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:8px;box-shadow:0 8px 28px #0009;color:#ddd;font:12px/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 10px;color:#eee;font:12px monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:6px}#gdUtilityMenu button{width:100%;padding:7px 9px;border:1px solid #38383e;border-radius:5px;background:#1b1b20;color:#ddd;text-align:left;font:12px monospace;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:9px;color:#85858c;font-size:10px}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:11px}#gdMenuStatus:not(:empty){margin-top:8px}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
+    style.textContent = '#gdUtilityMenu{position:fixed;top:14px;right:14px;z-index:70;width:min(270px,calc(100vw - 28px));max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:14px;background:rgba(15,15,18,.97);border:1px solid #34343a;border-radius:8px;box-shadow:0 8px 28px #0009;color:#ddd;font:12px/1.45 monospace;opacity:0;pointer-events:none;transition:opacity .18s ease}#gdUtilityMenu.is-open{opacity:1;pointer-events:auto;transition-duration:.23s}#gdUtilityMenu[hidden]{display:none}#gdUtilityMenu,#gdUtilityMenu *{font-family:monospace!important}#gdUtilityMenu h2{margin:0 0 10px;color:#eee;font:12px monospace}#gdUtilityMenu .gdMenuButtons{display:grid;gap:6px}#gdUtilityMenu button{width:100%;padding:7px 9px;border:1px solid #38383e;border-radius:5px;background:#1b1b20;color:#ddd;text-align:left;font:12px monospace;cursor:pointer}#gdUtilityMenu button:hover:not(:disabled),#gdUtilityMenu button:focus-visible{background:#292930;border-color:#666;outline:none}#gdUtilityMenu button:disabled{opacity:.55;cursor:wait}#gdMenuHint{margin-top:9px;color:#85858c;font-size:10px}#gdMenuStatus{min-height:0;margin-top:0;color:#b9d8b9;font-size:11px}#gdMenuStatus:not(:empty){margin-top:8px}#gdMenuStatus.error{color:#ffaaaa}#gdMenuFile{display:none}';
     style.textContent += '#gdUtilityMenu button[aria-pressed="true"]{background:#292930;border-color:#777;color:#fff}';
     document.head.appendChild(style);
     menu = document.createElement('section');
@@ -2446,7 +2435,7 @@ ensureTimer();
                  song hit exactly this). */
               gdGluePatch(
                 '        c.base = b;\n        c.pausedAt = b;\n        c.ended = 0;',
-                '        c.base = (s3 && s3.len && b > s3.len) ? (s3.len - 1) : b;\n        c.pausedAt = c.base;\n        c.ended = 0;',
+                '        c.base = b;\n        c.pausedAt = b;\n        c.ended = 0;',
                 'seek-beyond-end clamp (op 18 base)');
               gdGluePatch(
                 '          if (off2 >= s3.buf.duration) off2 = 0;',
@@ -2524,6 +2513,16 @@ ensureTimer();
   var GD_SONG_CACHE_MAX = 8;
   var GD_SONG_CACHE_KEY = 'https://gdwebport.songs/';
   var songTee = new Map(), songTeeTotal = 0;
+  var songPins = new Map();
+
+  function songUnpin(id) {
+    var paths = songPins.get(String(id)) || [];
+    var fs = window.Module && window.Module.FS;
+    for (var i = 0; fs && fs.unlink && i < paths.length; i++) {
+      try { if (fs.analyzePath(paths[i]).exists) fs.unlink(paths[i]); } catch (_) {}
+    }
+    songPins.delete(String(id));
+  }
 
   function songTeePut(id, bytes) {
     var key = String(id || '');
@@ -2538,6 +2537,7 @@ ensureTimer();
       var old = songTee.get(oldest);
       if (old) songTeeTotal -= old.byteLength;
       songTee.delete(oldest);
+      songUnpin(oldest);
     }
   }
 
@@ -2556,14 +2556,17 @@ ensureTimer();
       id = String(id || '').replace(/^s(?=\d{5,})/i, '');
       if (!fs || !fs.createDataFile || !/^\d{5,}$/.test(id) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return;
       var paths = ['/C:\\' + id + '.ogg', '/' + id + '.ogg'];
+      var owned = songPins.get(id) || [];
       for (var i = 0; i < paths.length; i++) {
         try {
           if (!fs.analyzePath(paths[i]).exists) {
             var slash = paths[i].lastIndexOf('/');
             fs.createDataFile(paths[i].slice(0, slash) || '/', paths[i].slice(slash + 1), bytes, true, true, true);
+            owned.push(paths[i]);
           }
         } catch (_) {}
       }
+      if (owned.length) songPins.set(id, owned);
     } catch (_) {}
   }
 
@@ -2579,7 +2582,12 @@ ensureTimer();
             return c.keys().then(function (ks) {
               var songs = [];
               for (var i = 0; i < ks.length; i++) if (String(ks[i].url).indexOf(GD_SONG_CACHE_KEY) === 0) songs.push(ks[i]);
-              while (songs.length > GD_SONG_CACHE_MAX) { try { c.delete(songs.shift()); } catch (_) {} }
+              while (songs.length > GD_SONG_CACHE_MAX) {
+                var evicted = songs.shift();
+                try { c.delete(evicted); } catch (_) {}
+                var evictedId = /\/(\d{5,})\.bin$/.exec(String(evicted.url || ''));
+                if (evictedId) songUnpin(evictedId[1]);
+              }
             });
           });
         });
@@ -2599,6 +2607,36 @@ ensureTimer();
     } catch (_) { return false; }
   };
 
+
+  window.__gdSongInvalidate = function (id) {
+    id = String(id || '').replace(/^s(?=\d{5,})/i, '');
+    if (!/^\d{5,}$/.test(id)) return Promise.resolve(false);
+    var cached = songTee.get(id);
+    if (cached) songTeeTotal = Math.max(0, songTeeTotal - cached.byteLength);
+    songTee.delete(id);
+    songUnpin(id);
+    if (!('caches' in window)) return Promise.resolve(true);
+    return caches.open('gdwasm-songs').then(function (c) {
+      return c.delete(GD_SONG_CACHE_KEY + id + '.bin');
+    }).catch(function () { return false; });
+  };
+  window.__gdSongClearAll = function () {
+    songTee.clear();
+    songTeeTotal = 0;
+    Array.from(songPins.keys()).forEach(songUnpin);
+    if (!('caches' in window)) return Promise.resolve(true);
+    return caches.open('gdwasm-songs').then(function (c) {
+      return c.keys().then(function (keys) {
+        return Promise.all(keys.filter(function (key) {
+          return String(key.url).indexOf(GD_SONG_CACHE_KEY) === 0;
+        }).map(function (key) {
+          var match = /\/(\d{5,})\.bin$/.exec(String(key.url));
+          if (match) songUnpin(match[1]);
+          return c.delete(key);
+        }));
+      });
+    }).then(function () { return true; }).catch(function () { return false; });
+  };
 
   window.__gdSongCachePeek = function (id) {
     try {
@@ -2739,8 +2777,10 @@ ensureTimer();
         set: function (v) {
           raw.base = v;
           try {
-            if (!ch.loop && !ch.__gdFixBusy && soundLen(A, ch) > 0 &&
-                v > soundLen(A, ch) + 50) retarget(A, ch, v);
+            var len = soundLen(A, ch);
+            if (!ch.loop && !ch.__gdFixBusy && len > 0 && v > len + 50) {
+              if (!retarget(A, ch, v)) raw.base = Math.max(0, len - 1);
+            }
           } catch (e) {}
         },
         configurable: true
@@ -4260,6 +4300,8 @@ if (!filename) {
 if (unlinkError) throw unlinkError;
 return result;
 }
+var songIdMatch = /^(\d{5,})\.mp3$/i.exec(filename);
+if (songIdMatch && window.__gdSongInvalidate) window.__gdSongInvalidate(songIdMatch[1]);
 if (!unlinkError) persistDebug('deleted virtual FS song path ' + path);
 var removed = removeMatchingSongFiles(filename, nativeUnlink);
 removeSavedSongRecords(filename);
