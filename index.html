@@ -411,6 +411,7 @@ async function __gdNgNativeSongFetch(target, init) {
   var alternate = __gdNgAlternateMp3Url(canonical);
   if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
   var headers = __gdNgSongHeaders(init);
+  var staleResponse = null;
 
   for (var i = 0; i < candidates.length; i++) {
     var controller = new AbortController();
@@ -421,6 +422,7 @@ async function __gdNgNativeSongFetch(target, init) {
         cache: 'no-store', signal: controller.signal
       });
       if (__gdNgLooksLikeSongResponse(response)) return response;
+      if (!staleResponse && response && (response.status === 403 || response.status === 404 || response.status === 410)) staleResponse = response;
       if (response && (response.status === 403 || response.status === 404 || response.status === 410 || response.status >= 500)) continue;
     } catch (e) {
       if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] native CDN attempt failed for ' + candidates[i] + ':', e);
@@ -428,7 +430,7 @@ async function __gdNgNativeSongFetch(target, init) {
       clearTimeout(timer);
     }
   }
-  return null;
+  return staleResponse;
 }
 
 async function __gdNgProxySongFetch(target, init) {
@@ -440,6 +442,7 @@ async function __gdNgProxySongFetch(target, init) {
   var alternate = __gdNgAlternateMp3Url(canonical);
   if (alternate && candidates.indexOf(alternate) < 0) candidates.push(alternate);
 
+  var staleResponse = null;
   for (var i = 0; i < candidates.length; i++) {
     var controller = new AbortController();
     var callerSignal = init && init.signal;
@@ -458,6 +461,7 @@ async function __gdNgProxySongFetch(target, init) {
         signal: controller.signal
       }, candidates[i]);
       if (__gdNgLooksLikeSongResponse(response)) return response;
+      if (!staleResponse && response && (response.status === 403 || response.status === 404 || response.status === 410)) staleResponse = response;
     } catch (e) {
       if (window.wispDebug && window.wispDiag) window.wispDiag('[gd-ng-resolver] proxy CDN attempt failed for ' + candidates[i] + ':', e);
     } finally {
@@ -465,7 +469,7 @@ async function __gdNgProxySongFetch(target, init) {
       if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
     }
   }
-  return null;
+  return staleResponse;
 }
 
 async function __gdNgSongFetch(target, init, allowWisp) {
