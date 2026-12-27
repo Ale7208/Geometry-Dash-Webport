@@ -990,9 +990,8 @@ window.__gdWispFetch = async function(input, init, target) {
 
   try {
     var mp3Url = await __gdNgResolveSong(songId);
-    /* Transport order is centralized here: hosted-origin native fetch (when
-       CORS permits) -> existing project proxy pool -> WISP/libcurl across both
-       official Newgrounds CDN hosts. file:// skips native fetch automatically. */
+    /* Legacy downloads use hosted-origin native fetch when CORS permits,
+       followed by the existing proxy pool. They never enter shared WISP. */
     var songNetworkDownload = await __gdNgSongFetch(mp3Url, init, false);
     if (songNetworkDownload && songNetworkDownload.status >= 200 && songNetworkDownload.status < 300) {
       __gdNgCaptureSuccessfulSongResponse(songNetworkDownload, songId);
@@ -1016,8 +1015,7 @@ window.__gdWispFetch = async function(input, init, target) {
     var refreshTries = window.__gdNgRefreshTries ||
       (window.__gdNgRefreshTries = new Map());
     var refreshes = refreshTries.get(songId) || 0;
-    var dlTry = 0;
-    {
+
       /* __gdNgSongFetch already tried the isolated native and proxy transports.
          Keep its stale HTTP response for metadata invalidation; never retry it
          through the shared WISP pool used by unrelated online requests. */
@@ -1033,7 +1031,7 @@ window.__gdWispFetch = async function(input, init, target) {
       if (stale) {
         __gdNgSongInfoLinks.delete(songId);
         __gdNgResolved.delete(songId);
-        if (dlTry === 0 && refreshes < 2) {
+        if (refreshes < 2) {
           try {
             if (refreshTries.size > 256) refreshTries.clear();
             refreshTries.set(songId, refreshes + 1);
@@ -1063,7 +1061,6 @@ window.__gdWispFetch = async function(input, init, target) {
         String(res ? res.status : 0) + ' from ' + String(mp3Url).slice(0, 120) +
         (stale ? ' (URL invalidated; a later attempt resolves fresh)' : ''));
       return res || new Response('', { status: 404, statusText: 'Not Found' });
-    }
   } catch (error) {
     /* Do not fall back into the known-broken Newgrounds/WISP transport.  A
        failed song must never poison the shared WISP session used by online
