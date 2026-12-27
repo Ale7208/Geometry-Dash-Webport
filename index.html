@@ -474,14 +474,16 @@ async function __gdNgProxySongFetch(target, init) {
 
 async function __gdNgSongFetch(target, init, allowWisp) {
   var nativeResponse = await __gdNgNativeSongFetch(target, init);
-  if (nativeResponse) return nativeResponse;
+  if (nativeResponse && nativeResponse.status >= 200 && nativeResponse.status < 300) return nativeResponse;
 
   /* On file:// the proxy is the primary cross-origin transport. It avoids the
      browser's null-origin CORS restriction and does not depend on a libcurl
      TLS handshake. This is intentionally the same proxy infrastructure already
      used by the webport's generic WISP fallback, not a new third-party mirror. */
   var proxyResponse = await __gdNgProxySongFetch(target, init);
+  if (proxyResponse && proxyResponse.status >= 200 && proxyResponse.status < 300) return proxyResponse;
   if (proxyResponse) return proxyResponse;
+  if (nativeResponse) return nativeResponse;
   if (allowWisp === false) return null;
 
   var canonical = __gdNgCleanMp3Url(target);
@@ -997,28 +999,9 @@ window.__gdWispFetch = async function(input, init, target) {
       try { (window.__gdNgRefreshTries || new Map()).delete(songId); } catch (_) {}
       return songNetworkDownload;
     }
-    /* Never pass the game's AbortSignal into unrelated shared WISP work.
-       Each MP3 attempt gets its own controller, while the actual destination
-       remains the canonical Newgrounds CDN URL. */
-    var cleanHeaders = new Headers();
-    try {
-      if (init && init.headers) {
-        var ih = new Headers(init.headers);
-        ih.forEach(function(v, k) { cleanHeaders.set(k, v); });
-      } else if (input && input.headers) {
-        var qh = new Headers(input.headers);
-        qh.forEach(function(v, k) { cleanHeaders.set(k, v); });
-      }
-    } catch (_) {}
-    /* current stale-resolution handling (refines the current hardening): a
-       memoized resolution can go STALE after it was cached (NG re-hosts
-       files, hotlink guards start answering 403, mirrors rotate, and the
-       reconstructed mirror filename can mismatch). A stale result (403/404/
-       410) now ALWAYS invalidates the memoized URL and the captured field-10
-       link - a PROVEN-bad URL must never survive in the memo - and, bounded
-       by the same counters as before, re-resolves ONCE per click through the
-       real resolver path (fresh getGJSongInfo via WISP + the official-name
-       pattern) and retries the download with the new URL. Bounds unchanged:
+    /* A stale CDN response invalidates the memoized URL and captured field-10
+       link. Re-resolve once per click through the song-info resolver, then retry
+       only through the isolated native/proxy transports. Bounds unchanged:
        at most one refresh per attempt and two per song id (the counter
        resets on any success), so a genuinely dead song still terminates in
        an honest per-click failure with zero doomed proxy traffic - but it
@@ -1033,7 +1016,8 @@ window.__gdWispFetch = async function(input, init, target) {
     var refreshTries = window.__gdNgRefreshTries ||
       (window.__gdNgRefreshTries = new Map());
     var refreshes = refreshTries.get(songId) || 0;
-    for (var dlTry = 0; ; dlTry++) {
+    var dlTry = 0;
+    {
       /* __gdNgSongFetch already tried the isolated native and proxy transports.
          Keep its stale HTTP response for metadata invalidation; never retry it
          through the shared WISP pool used by unrelated online requests. */
@@ -1063,7 +1047,7 @@ window.__gdWispFetch = async function(input, init, target) {
             try { refreshTries.delete(songId); } catch (_) {}
             return refreshedSongNetworkDownload;
           }
-          continue;
+          return refreshedSongNetworkDownload || new Response('', { status: 404, statusText: 'Not Found' });
         }
       }
       /* Non-recoverable status, or the refresh is exhausted: hand the engine
