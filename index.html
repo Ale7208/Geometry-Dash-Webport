@@ -2513,7 +2513,10 @@ ensureTimer();
     var key = String(id || '');
     if (!/^\d{5,}$/.test(key) || !bytes || !bytes.byteLength || bytes.byteLength > SONG_TEE_MAX) return;
     var prev = songTee.get(key);
-    if (prev) songTeeTotal -= prev.byteLength;
+    if (prev) {
+      songTeeTotal -= prev.byteLength;
+      songUnpin(key);
+    }
     songTee.delete(key);
     songTee.set(key, bytes);
     songTeeTotal += bytes.byteLength;
@@ -2772,7 +2775,10 @@ ensureTimer();
       });
       Object.defineProperty(ch, 'pausedAt', {
         get: function () { return raw.pausedAt; },
-        set: function (v) { raw.pausedAt = v; },
+        set: function (v) {
+          var len = soundLen(A, ch);
+          raw.pausedAt = (!ch.loop && len > 0 && v > len + 50) ? raw.base : v;
+        },
         configurable: true
       });
     } catch (e5) {}
