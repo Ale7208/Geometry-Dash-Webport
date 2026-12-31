@@ -1703,6 +1703,7 @@ ensureTimer();
     var rootDictSeen = false;
     var rootClosed = false;
     var captureKey = null;
+    var captureKeyFrame = null;
     var keyText = '';
     var hasGameManagerMarker = false;
     var hasLocalLevelsMarker = false;
@@ -1720,24 +1721,29 @@ ensureTimer();
     }
 
     function consumeTag(tag) {
-      if (tag.indexOf('<!--') === 0 || tag.indexOf('<?') === 0) return;
-      if (tag.indexOf('<!') === 0)
+      if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
+      if (tag.startsWith('<!'))
         throw new Error('Invalid Geometry Dash save file.');
 
       var closing = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag);
       if (closing) {
         var closingName = closing[1];
-        if (tagStack[tagStack.length - 1] !== closingName)
+        var closingFrame = tagStack[tagStack.length - 1];
+        if (!closingFrame || closingFrame.name !== closingName)
           throw new Error('Invalid Geometry Dash save file.');
         if (captureKey) {
-          if (captureKey !== closingName)
+          if (captureKey !== closingName ||
+              captureKeyFrame !== tagStack[tagStack.length - 2])
             throw new Error('Invalid Geometry Dash save file.');
           var key = keyText.trim();
-          if (key === 'playerUDID') hasGameManagerMarker = true;
-          if (key === 'LLM_01') hasLocalLevelsMarker = true;
+          captureKeyFrame.pendingKey = key;
+          captureKeyFrame.expectingKey = false;
           captureKey = null;
+          captureKeyFrame = null;
           keyText = '';
         }
+        if (closingFrame.isDict && !closingFrame.expectingKey)
+          throw new Error('Invalid Geometry Dash save file.');
         tagStack.pop();
         if (!tagStack.length) {
           if (closingName !== 'plist' || rootClosed)
@@ -1752,57 +1758,99 @@ ensureTimer();
         throw new Error('Invalid Geometry Dash save file.');
       var name = opening[1];
       var selfClosing = opening[2] === '/';
+      var parent = tagStack[tagStack.length - 1];
+      var isRootDict = false;
+
       if (!rootSeen) {
         if (name !== 'plist') throw new Error('Invalid Geometry Dash save file.');
         rootSeen = true;
-      } else if (tagStack.length === 1 && !rootDictSeen) {
-        if (name !== 'dict') throw new Error('Invalid Geometry Dash save file.');
+      } else if (parent && parent.name === 'plist') {
+        if (rootDictSeen || (name !== 'dict' && name !== 'd'))
+          throw new Error('Invalid Geometry Dash save file.');
         rootDictSeen = true;
-      } else if (tagStack.length === 1 || !tagStack.length) {
+        isRootDict = true;
+      } else if (parent && parent.isDict) {
+        if (parent.expectingKey) {
+          if (name !== 'key' && name !== 'k')
+            throw new Error('Invalid Geometry Dash save file.');
+          captureKey = name;
+          captureKeyFrame = parent;
+          keyText = '';
+          if (selfClosing) {
+            parent.pendingKey = '';
+            parent.expectingKey = false;
+            captureKey = null;
+            captureKeyFrame = null;
+          }
+        } else {
+          if (name === 'key' || name === 'k')
+            throw new Error('Invalid Geometry Dash save file.');
+          if (parent.isRootDict && parent.pendingKey === 'playerUDID') {
+            if (name !== 'string' && name !== 's')
+              throw new Error('Invalid Geometry Dash save file.');
+            hasGameManagerMarker = true;
+          }
+          if (parent.isRootDict && parent.pendingKey === 'LLM_01') {
+            if (name !== 'dict' && name !== 'd')
+              throw new Error('Invalid Geometry Dash save file.');
+            hasLocalLevelsMarker = true;
+          }
+          parent.pendingKey = null;
+          parent.expectingKey = true;
+        }
+      } else if (parent && parent.isArray) {
+        if (name === 'key' || name === 'k')
+          throw new Error('Invalid Geometry Dash save file.');
+      } else if (parent) {
+        throw new Error('Invalid Geometry Dash save file.');
+      } else {
         throw new Error('Invalid Geometry Dash save file.');
       }
-      if (name === 'k' || name === 'key') {
-        captureKey = name;
-        keyText = '';
-      }
+
       if (!selfClosing) {
-        tagStack.push(name);
-      } else if (captureKey) {
-        captureKey = null;
+        tagStack.push({
+          name: name,
+          isDict: name === 'dict' || name === 'd',
+          isArray: name === 'array' || name === 'a',
+          isRootDict: isRootDict,
+          expectingKey: true,
+          pendingKey: null
+        });
       }
     }
 
     function consumeXml(value) {
       xmlBuffer += value;
-      while (xmlBuffer.length) {
-        var opening = xmlBuffer.indexOf('<');
+      var position = 0;
+      while (position < xmlBuffer.length) {
+        var opening = xmlBuffer.indexOf('<', position);
         if (opening < 0) {
-          consumeText(xmlBuffer);
-          xmlBuffer = '';
+          consumeText(xmlBuffer.slice(position));
+          position = xmlBuffer.length;
           break;
         }
-        if (opening > 0) {
-          consumeText(xmlBuffer.slice(0, opening));
-          xmlBuffer = xmlBuffer.slice(opening);
+        if (opening > position) {
+          consumeText(xmlBuffer.slice(position, opening));
+          position = opening;
         }
-        var terminator = xmlBuffer.indexOf('>');
-        if (xmlBuffer.indexOf('<!--') === 0) {
-          terminator = xmlBuffer.indexOf('-->');
-          if (terminator < 0) break;
-          xmlBuffer = xmlBuffer.slice(terminator + 3);
+        if (xmlBuffer.startsWith('<!--', position)) {
+          var commentEnd = xmlBuffer.indexOf('-->', position + 4);
+          if (commentEnd < 0) break;
+          position = commentEnd + 3;
           continue;
         }
-        if (xmlBuffer.indexOf('<?') === 0) {
-          terminator = xmlBuffer.indexOf('?>');
-          if (terminator < 0) break;
-          xmlBuffer = xmlBuffer.slice(terminator + 2);
+        if (xmlBuffer.startsWith('<?', position)) {
+          var instructionEnd = xmlBuffer.indexOf('?>', position + 2);
+          if (instructionEnd < 0) break;
+          position = instructionEnd + 2;
           continue;
         }
-        if (terminator < 0) break;
-        var tag = xmlBuffer.slice(0, terminator + 1);
-        consumeTag(tag);
-        xmlBuffer = xmlBuffer.slice(terminator + 1);
+        var tagEnd = xmlBuffer.indexOf('>', position + 1);
+        if (tagEnd < 0) break;
+        consumeTag(xmlBuffer.slice(position, tagEnd + 1));
+        position = tagEnd + 1;
       }
+      xmlBuffer = xmlBuffer.slice(position);
       if (xmlBuffer.length > 4096)
         throw new Error('Invalid Geometry Dash save file.');
     }
@@ -1832,8 +1880,8 @@ ensureTimer();
     }
     if (xmlBuffer.length || !rootSeen || !rootDictSeen || !rootClosed ||
         tagStack.length || captureKey ||
-        !/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<dict\b[^>]*>/i.test(prefix) ||
-        !/<\/dict>\s*<\/plist>\s*$/.test(tail))
+        !/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<(?:dict|d)\b[^>]*>/i.test(prefix) ||
+        !/<\/(?:dict|d)>\s*<\/plist>\s*$/.test(tail))
       throw new Error('Invalid Geometry Dash save file.');
     if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
         (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
@@ -1895,6 +1943,10 @@ ensureTimer();
       return previousBackup;
     return null;
   }
+  async function validateExportSaveData(gameManager, localLevels) {
+    await validateSaveData(gameManager, 'CCGameManager.dat');
+    await validateSaveData(localLevels, 'CCLocalLevels.dat');
+  }
   async function exportProgress() {
     var names = Object.keys(saveKeys);
     var records = await readRecords('gdwasm_saves', names.map(function (name) {
@@ -1905,6 +1957,7 @@ ensureTimer();
     var totalSize = BINARY_SAVE_HEADER_SIZE + gameManager.byteLength + localLevels.byteLength;
     if (totalSize > MAX_IMPORT_SIZE)
       throw new Error('The exported save exceeds the 512 MB import limit.');
+    await validateExportSaveData(gameManager, localLevels);
 
     var header = new ArrayBuffer(BINARY_SAVE_HEADER_SIZE);
     var headerBytes = new Uint8Array(header);
