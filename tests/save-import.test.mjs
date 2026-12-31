@@ -90,10 +90,14 @@ test('stream validator requires root-dictionary key/value pairs and save-specifi
   const nestedMarker = await makeSave('<plist><dict><key>outer</key><dict><key>playerUDID</key><string>x</string></dict></dict></plist>');
   const managerWrongType = await makeSave('<plist><dict><key>playerUDID</key><integer>42</integer></dict></plist>');
   const levelsWrongType = await makeSave('<plist><dict><key>LLM_01</key><string>not-a-dictionary</string></dict></plist>');
+  const unsupportedValue = await makeSave('<plist><dict><key>playerUDID</key><unknown>value</unknown></dict></plist>');
+  const unsupportedArrayItem = await makeSave('<plist><dict><key>playerUDID</key><string>x</string><key>other</key><array><unknown /></array></dict></plist>');
   await assert.rejects(api.validateSaveData(missingValue, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   await assert.rejects(api.validateSaveData(nestedMarker, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   await assert.rejects(api.validateSaveData(managerWrongType, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   await assert.rejects(api.validateSaveData(levelsWrongType, 'CCLocalLevels.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(unsupportedValue, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(unsupportedArrayItem, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
 
 test('export validation applies the same decompressed-size limit as import', async () => {
