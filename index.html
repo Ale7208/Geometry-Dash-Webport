@@ -2080,7 +2080,13 @@ ensureTimer();
         }
         if (output) {
           if (pending.length !== 4) throw new Error('Invalid Base64.');
-          decodeBlock(pending);
+          var finalBinary;
+          try { finalBinary = atob(pending); }
+          catch (error) { throw new Error('Invalid Base64.'); }
+          if (writeOffset + finalBinary.length > output.length)
+            throw new Error('Invalid Base64.');
+          for (var j = 0; j < finalBinary.length; ++j)
+            output[writeOffset++] = finalBinary.charCodeAt(j);
           if (writeOffset !== output.length) throw new Error('Invalid Base64.');
         }
         return { length: length, padding: padding };
