@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createProxyHandler } from "../proxy-server/server.mjs";
+import { createProxyHandler, createProxyServer } from "../proxy-server/server.mjs";
+import http from "node:http";
 
 const base = "https://gd-webport-proxy.example/odproxy/";
 
@@ -151,4 +152,75 @@ test("preserves upstream status and safe headers while removing cookies", async 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("x-upstream"), "yes");
   assert.equal(response.headers.get("set-cookie"), null);
+});
+
+
+test("strips sensitive custom headers when a redirect changes origin", async () => {
+  const calls = [];
+  const handler = createProxyHandler({ fetchImpl: async (url, init) => {
+    calls.push({ url, headers: new Headers(init.headers) });
+    if (calls.length === 1) return new Response(null, {
+      status: 302,
+      headers: { Location: "https://audio.ngfiles.com/file.mp3" },
+    });
+    return new Response("audio");
+  }});
+  const response = await handler(new Request(base + "www.boomlings.com/start.php", {
+    headers: {
+      Authorization: "Bearer private",
+      "X-API-Key": "private-key",
+      "X-Auth-Token": "private-token",
+      "X-Trace-Id": "trace-123",
+    },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 2);
+  for (const name of ["authorization", "x-api-key", "x-auth-token"]) {
+    assert.equal(calls[1].headers.has(name), false, name);
+  }
+  assert.equal(calls[1].headers.get("x-trace-id"), "trace-123");
+});
+
+test("rejects request bodies larger than the configured limit", async () => {
+  const handler = createProxyHandler({ fetchImpl: async () => {
+    throw new Error("oversized body reached upstream");
+  }});
+  const body = "x".repeat(16 * 1024 * 1024 + 1);
+  const response = await handler(new Request(base + "www.boomlings.com/upload.php", {
+    method: "POST",
+    body,
+  }));
+  assert.equal(response.status, 413);
+  assert.match(await response.text(), /too large/i);
+});
+
+test("aborts an upstream request when the HTTP client disconnects", async () => {
+  let upstreamSignal;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const server = createProxyServer({
+    fetchImpl: async (_url, init) => {
+      upstreamSignal = init.signal;
+      markStarted();
+      return await new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        }, { once: true });
+      });
+    },
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const request = http.get({
+    host: "127.0.0.1",
+    port: address.port,
+    path: "/odproxy/www.boomlings.com/database/getGJLevels21.php",
+  });
+  await started;
+  request.destroy();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(upstreamSignal.aborted, true);
+  await new Promise(resolve => server.close(resolve));
 });
