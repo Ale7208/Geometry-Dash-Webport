@@ -1858,6 +1858,15 @@ ensureTimer();
       throw new Error('A save file is missing.');
     return asBytes(value);
   }
+  function backupMatchesImported(backup, importedBytes) {
+    if (!backup || backup.bytes == null) return false;
+    var backupBytes = asBytes(backup.bytes);
+    if (backupBytes.byteLength !== importedBytes.byteLength) return false;
+    for (var i = 0; i < importedBytes.length; ++i) {
+      if (backupBytes[i] !== importedBytes[i]) return false;
+    }
+    return true;
+  }
   function selectPreviousBackup(liveSave, currentBackup, previousBackup, importedBytes) {
     if (liveSave != null) {
       var liveBytes = asBytes(liveSave);
@@ -1881,7 +1890,11 @@ ensureTimer();
         }
       }
     }
-    return currentBackup || previousBackup || null;
+    if (currentBackup && !backupMatchesImported(currentBackup, importedBytes))
+      return currentBackup;
+    if (previousBackup && !backupMatchesImported(previousBackup, importedBytes))
+      return previousBackup;
+    return null;
   }
   async function exportProgress() {
     var names = Object.keys(saveKeys);
