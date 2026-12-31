@@ -1649,12 +1649,6 @@ ensureTimer();
         }
         var complete = encoded.slice(0, completeLength);
         this.pending = encoded.slice(completeLength);
-        if (!/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<dict\b[^>]*>/i.test(prefix) ||
-        !/<\/dict>\s*<\/plist>\s*$/i.test(tail))
-      throw new Error('Invalid Geometry Dash save file.');
-    if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
-        (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
-      throw new Error('Invalid Geometry Dash save file.');
         if (complete.indexOf('=') >= 0) {
           if (this.pending.length)
             throw new Error('Invalid Geometry Dash save file.');
@@ -1719,8 +1713,11 @@ ensureTimer();
     } finally {
       reader.releaseLock();
     }
-    if (!/^\\uFEFF?\\s*(?:<\\?xml[^?]*\\?>\\s*)?<plist\\b[^>]*>\\s*<dict\\b[^>]*>/i.test(prefix) ||
-        !/<\\/dict>\\s*<\\/plist>\\s*$/i.test(tail))
+    if (!/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<dict\b[^>]*>/i.test(prefix) ||
+        !/<\/dict>\s*<\/plist>\s*$/i.test(tail))
+      throw new Error('Invalid Geometry Dash save file.');
+    if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
+        (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
       throw new Error('Invalid Geometry Dash save file.');
   }
   var MAX_IMPORT_SIZE = 512 * 1024 * 1024;
