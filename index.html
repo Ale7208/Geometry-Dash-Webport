@@ -296,7 +296,7 @@ var __gdNgOriginalBeforeSongCapture = function(input, init, target) {
   var url = proxyTarget !== null ? window.__gdProxyBuild(window.__gdHostlessProxyBase, proxyTarget) : raw;
   var outbound = typeof input === "string" ? url : (typeof Request !== "undefined" && input instanceof Request ? new Request(url, input) : url);
   return __gdNgNativeFetch(outbound, init).then(function(response) {
-    if (response.status !== 429 && response.status !== 1027 && response.status < 500) return response;
+    if (response.status !== 400 && response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status !== 502 && response.status !== 503 && response.status !== 504 && response.status !== 1027) return response;
     if (secret(init) || accountRequest(raw, (init && init.method) || (input && input.method) || "GET") || !window.__gdWispEligible || !window.__gdWispEligible(raw)) return response;
     return window.__gdWispFetch(input, init, raw);
   }, function(error) {
@@ -307,7 +307,7 @@ var __gdNgOriginalBeforeSongCapture = function(input, init, target) {
 var __gdNgWispWithSongCapture = function(input, init, target) {
   return __gdNgOriginalBeforeSongCapture(input, init, target).then(function(response) {
     var raw = String(target || (typeof input === 'string' ? input : (input && input.url)) || '');
-    if (/\\/database\\/getGJSongInfo\\.php(?:[?#]|$)/i.test(raw)) {
+    if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(raw)) {
       response.clone().text().then(__gdNgStoreSongInfo).catch(function() {});
     }
     return response;
