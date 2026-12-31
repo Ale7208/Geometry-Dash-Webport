@@ -1620,11 +1620,16 @@ ensureTimer();
         typeof ReadableStream !== 'function' || typeof TransformStream !== 'function')
       throw new Error('Save validation is not supported by this browser.');
 
+    var sourceOffset = 0;
     var source = new ReadableStream({
-      start: function (controller) {
-        for (var offset = 0; offset < bytes.length; offset += 0x8000)
-          controller.enqueue(bytes.subarray(offset, offset + 0x8000));
-        controller.close();
+      pull: function (controller) {
+        if (sourceOffset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        var end = Math.min(sourceOffset + 0x8000, bytes.length);
+        controller.enqueue(bytes.subarray(sourceOffset, end));
+        sourceOffset = end;
       }
     });
     var base64Decoder = new TransformStream({
@@ -1648,6 +1653,8 @@ ensureTimer();
           return;
         }
         var complete = encoded.slice(0, completeLength);
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(complete))
+          throw new Error('Invalid Geometry Dash save file.');
         this.pending = encoded.slice(completeLength);
         if (complete.indexOf('=') >= 0) {
           if (this.pending.length)
@@ -1881,7 +1888,8 @@ ensureTimer();
         'Unsupported save format.', 'Invalid save files.',
         'Invalid JSON file.', 'Invalid Base64.',
         'Invalid Geometry Dash save file.',
-        'Save validation is not supported by this browser.'
+        'Save validation is not supported by this browser.',
+        'Legacy JSON imports are limited to 64 MB. Export a new save file first.'
       ];
       setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
         'Invalid or incompatible file.', true);
