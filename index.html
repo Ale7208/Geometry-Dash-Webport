@@ -1744,6 +1744,31 @@ ensureTimer();
       throw new Error('A save file is missing.');
     return asBytes(value);
   }
+  function selectPreviousBackup(liveSave, currentBackup, previousBackup, importedBytes) {
+    if (liveSave != null) {
+      var liveBytes = asBytes(liveSave);
+      if (liveBytes.byteLength > 0) {
+        var sameAsImported = liveBytes.byteLength === importedBytes.byteLength;
+        if (sameAsImported) {
+          for (var i = 0; i < importedBytes.length; ++i) {
+            if (liveBytes[i] !== importedBytes[i]) {
+              sameAsImported = false;
+              break;
+            }
+          }
+        }
+        if (!sameAsImported) {
+          return {
+            bytes: liveBytes.byteOffset === 0 &&
+              liveBytes.byteLength === liveBytes.buffer.byteLength
+              ? liveBytes.buffer : liveBytes.slice().buffer,
+            ts: Date.now()
+          };
+        }
+      }
+    }
+    return currentBackup || previousBackup || null;
+  }
   async function exportProgress() {
     var names = Object.keys(saveKeys);
     var records = await readRecords('gdwasm_saves', names.map(function (name) {
@@ -1913,33 +1938,12 @@ ensureTimer();
           bytes: bytes.buffer,
           ts: Date.now()
         };
-        var liveSave = oldSaves[saveKeys[name]];
-        var previousBackup = null;
-        if (liveSave != null && asBytes(liveSave).byteLength > 0) {
-          var liveBytes = asBytes(liveSave);
-          var sameAsImported = liveBytes.byteLength === bytes.byteLength;
-          if (sameAsImported) {
-            for (var b = 0; b < bytes.length; ++b) {
-              if (liveBytes[b] !== bytes[b]) {
-                sameAsImported = false;
-                break;
-              }
-            }
-          }
-          if (!sameAsImported) {
-            previousBackup = {
-              bytes: liveBytes.byteOffset === 0 &&
-                liveBytes.byteLength === liveBytes.buffer.byteLength
-                ? liveBytes.buffer : liveBytes.slice().buffer,
-              ts: Date.now()
-            };
-          }
-        }
-        if (!previousBackup) {
-          previousBackup = oldBackups['cur:' + name] ||
-            oldBackups['prev:' + name] || null;
-        }
-        newBackups['prev:' + name] = previousBackup;
+        newBackups['prev:' + name] = selectPreviousBackup(
+          oldSaves[saveKeys[name]],
+          oldBackups['cur:' + name],
+          oldBackups['prev:' + name],
+          bytes
+        );
       });
       try {
         await writeRecords('gdwasm_saves', newSaves);
