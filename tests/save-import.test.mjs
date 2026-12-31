@@ -72,6 +72,12 @@ test('stream validator accepts a real CCLocalLevels save fixture', async () => {
   for (let i = 0; i < encoded.length; i++) raw[i] = encoded.charCodeAt(i) ^ 0x0b;
   await api.validateSaveData(raw, 'CCLocalLevels.dat');
 });
+test('stream validator accepts abbreviated plist tags', async () => {
+  const manager = await makeSave('<plist><d><k>playerUDID</k><s>x</s></d></plist>');
+  const levels = await makeSave('<plist><d><k>LLM_01</k><d></d></d></plist>');
+  await api.validateSaveData(manager, 'CCGameManager.dat');
+  await api.validateSaveData(levels, 'CCLocalLevels.dat');
+});
 
 test('stream validator rejects truncated plist data and mismatched save types', async () => {
   const manager = await makeSave(managerXml);
