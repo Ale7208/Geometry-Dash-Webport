@@ -256,7 +256,7 @@ test('song response validation rejects application/*+json media types', () => {
 
 
 test('synchronous XHR does not queue an asynchronous WISP retry after send returns', () => {
-  const code = between('function retryProxyXhr(', '\\nvar nativeAbortForProxy');
+  const code = between('function retryProxyXhr(', '\nvar nativeAbortForProxy');
   const callbacks = [];
   const context = evaluate(code, {
     window: { __gdWispEligible: () => true },
@@ -285,8 +285,8 @@ test('synchronous XHR does not queue an asynchronous WISP retry after send retur
 });
 
 test('local-score abort completes native cleanup before handlers can start a replacement XHR', () => {
-  const localScore = between('function localScoreXhr(', '\\nfunction accountResponseValue');
-  const abortWrapper = between('var nativeAbortForProxy=XMLHttpRequest.prototype.abort;', '\\nXMLHttpRequest.prototype.send=');
+  const localScore = between('function localScoreXhr(', '\nfunction accountResponseValue');
+  const abortWrapper = between('var nativeAbortForProxy=XMLHttpRequest.prototype.abort;', '\nXMLHttpRequest.prototype.send=');
   const timers = new Map();
   let nextTimer = 1;
   class FakeXHR {
@@ -306,7 +306,7 @@ test('local-score abort completes native cleanup before handlers can start a rep
     }
   }
   FakeXHR.prototype.abort = FakeXHR.prototype.abortNative;
-  const context = evaluate(localScore + '\\n' + abortWrapper, {
+  const context = evaluate(localScore + '\n' + abortWrapper, {
     XMLHttpRequest: FakeXHR,
     setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
     clearTimeout: id => timers.delete(id)
@@ -326,9 +326,9 @@ test('local-score abort completes native cleanup before handlers can start a rep
 });
 
 test('an aborted Request input without init does not start WISP fallback', async () => {
-  const code = 'var __gdNgNativeFetch = window.__gdNativeFetch || window.fetch;\\n' +
-    between('var __gdNgOriginalBeforeSongCapture = function(', '\\n};\\nvar __gdNgWispWithSongCapture') +
-    '\\n};\\nwindow.__gdNgOriginalBeforeSongCapture = __gdNgOriginalBeforeSongCapture;';
+  const code = 'var __gdNgNativeFetch = window.__gdNativeFetch || window.fetch;\n' +
+    between('var __gdNgOriginalBeforeSongCapture = function(', '\n};\nvar __gdNgWispWithSongCapture') +
+    '\n};\nwindow.__gdNgOriginalBeforeSongCapture = __gdNgOriginalBeforeSongCapture;';
   let wispCalls = 0;
   const nativeFetch = request => new Promise((resolve, reject) => {
     request.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
@@ -356,7 +356,7 @@ test('an aborted Request input without init does not start WISP fallback', async
 });
 
 test('WISP doFetch inherits the signal from a Request when init.signal is absent', async () => {
-  const code = between('async function doFetch(', '\\nvar nativeOpen=');
+  const code = between('async function doFetch(', '\nvar nativeOpen=');
   let seenSignal;
   const context = evaluate(code, {
     document: { baseURI: 'https://example.test/' },
