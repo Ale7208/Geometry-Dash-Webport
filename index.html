@@ -2093,6 +2093,7 @@ ensureTimer();
     var seen = Object.create(null);
     var lengths = {};
     var decoded = {};
+    var seenFiles = null;
     var names = Object.keys(saveKeys);
     await cursor.skipWhitespace();
     await cursor.expect('{');
@@ -2117,7 +2118,7 @@ ensureTimer();
         decoded.version = version;
       } else if (key === 'files') {
         await cursor.expect('{');
-        var seenFiles = Object.create(null);
+        seenFiles = Object.create(null);
         while (true) {
           await cursor.skipWhitespace();
           if (await cursor.peek() === '}') {
@@ -2174,11 +2175,13 @@ ensureTimer();
     await cursor.skipWhitespace();
     if (await cursor.peek() !== null) throw new Error('Invalid JSON file.');
     if (!seen.app || !seen.version || !seen.exportedAt || !seen.files ||
-        decoded.app !== 'GeometryDashWebport' || decoded.version !== 1 ||
-        Object.keys(decode ? decoded : lengths).length !== names.length)
+        decoded.app !== 'GeometryDashWebport' || decoded.version !== 1 || !seenFiles ||
+        Object.keys(seenFiles).length !== names.length)
       throw new Error('Unsupported save format.');
     if (names.some(function (name) {
-      return !Object.prototype.hasOwnProperty.call(decode ? decoded : lengths, name);
+      return !Object.prototype.hasOwnProperty.call(seenFiles, name) ||
+        (decode && !Object.prototype.hasOwnProperty.call(decoded, name)) ||
+        (!decode && !Object.prototype.hasOwnProperty.call(lengths, name));
     }))
       throw new Error('Invalid save files.');
     return decode ? decoded : { lengths: lengths };
