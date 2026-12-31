@@ -1842,7 +1842,6 @@ ensureTimer();
   }
   var MAX_IMPORT_SIZE = 512 * 1024 * 1024;
   var MAX_DECOMPRESSED_SAVE_SIZE = 512 * 1024 * 1024;
-  var MAX_LEGACY_IMPORT_SIZE = 64 * 1024 * 1024;
   var BINARY_SAVE_HEADER_SIZE = 16;
   var BINARY_SAVE_MAGIC = 'GDWP';
   var saveKeys = {
@@ -1932,26 +1931,265 @@ ensureTimer();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
-  async function parseLegacyImport(file) {
-    if (file.size > MAX_LEGACY_IMPORT_SIZE)
-      throw new Error('Legacy JSON imports are limited to 64 MB. Export a new save file first.');
-    var data;
-    try { data = JSON.parse(await file.text()); }
-    catch (error) { throw new Error('Invalid JSON file.'); }
-    var names = Object.keys(saveKeys);
-    if (!data || data.app !== 'GeometryDashWebport' || data.version !== 1 ||
-        !data.files || typeof data.files !== 'object' || Array.isArray(data.files))
-      throw new Error('Unsupported save format.');
-    var fileNames = Object.keys(data.files);
-    if (fileNames.length !== names.length ||
-        names.some(function (name) { return fileNames.indexOf(name) < 0; }))
-      throw new Error('Invalid save files.');
-    var decoded = {};
-    for (var i = 0; i < names.length; ++i) {
-      var name = names[i];
-      decoded[name] = decodeBase64(data.files[name]);
-      await validateSaveData(decoded[name], name);
+  var LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+  function createLegacyImportCursor(file) {
+    var offset = 0;
+    var chunk = '';
+    var index = 0;
+    async function fill() {
+      while (index >= chunk.length && offset < file.size) {
+        var end = Math.min(offset + LEGACY_READ_CHUNK_SIZE, file.size);
+        chunk = await file.slice(offset, end).text();
+        offset = end;
+        index = 0;
+      }
+      return index < chunk.length;
     }
+    async function peek() {
+      return await fill() ? chunk.charAt(index) : null;
+    }
+    async function read() {
+      var value = await peek();
+      if (value !== null) ++index;
+      return value;
+    }
+    async function expect(value) {
+      if (await read() !== value) throw new Error('Invalid JSON file.');
+    }
+    async function skipWhitespace() {
+      while (true) {
+        var value = await peek();
+        if (value !== ' ' && value !== '\n' && value !== '\r' && value !== '\t')
+          return;
+        ++index;
+      }
+    }
+    async function readSmallString() {
+      await expect('"');
+      var value = '';
+      var slashCode = 92;
+      while (await fill()) {
+        var quote = chunk.indexOf('"', index);
+        var slash = chunk.indexOf(String.fromCharCode(slashCode), index);
+        var stop = quote < 0 ? chunk.length : quote;
+        if (slash >= 0 && (quote < 0 || slash < quote)) stop = slash;
+        var part = chunk.slice(index, stop);
+        for (var i = 0; i < part.length; ++i) {
+          if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
+        }
+        value += part;
+        if (value.length > 4096) throw new Error('Invalid JSON file.');
+        index = stop;
+        if (slash >= 0 && (quote < 0 || slash < quote))
+          throw new Error('Invalid JSON file.');
+        if (quote >= 0) {
+          ++index;
+          return value;
+        }
+      }
+      throw new Error('Invalid JSON file.');
+    }
+    async function readBase64String(consumer) {
+      await expect('"');
+      while (await fill()) {
+        var quote = chunk.indexOf('"', index);
+        var slash = chunk.indexOf(String.fromCharCode(92), index);
+        var stop = quote < 0 ? chunk.length : quote;
+        if (slash >= 0 && (quote < 0 || slash < quote)) stop = slash;
+        if (stop > index) consumer.write(chunk.slice(index, stop));
+        index = stop;
+        if (slash >= 0 && (quote < 0 || slash < quote))
+          throw new Error('Invalid Base64.');
+        if (quote >= 0) {
+          ++index;
+          return consumer.finish();
+        }
+      }
+      throw new Error('Invalid JSON file.');
+    }
+    async function readPrimitive() {
+      var value = '';
+      while (true) {
+        var next = await peek();
+        if (next === null || next === ',' || next === '}' ||
+            next === ' ' || next === '\n' || next === '\r' || next === '\t')
+          return value;
+        value += await read();
+        if (value.length > 64) throw new Error('Invalid JSON file.');
+      }
+    }
+    return {
+      peek: peek, read: read, expect: expect, skipWhitespace: skipWhitespace,
+      readSmallString: readSmallString, readBase64String: readBase64String,
+      readPrimitive: readPrimitive
+    };
+  }
+
+  function createLegacyBase64Consumer(output) {
+    var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var length = 0;
+    var padding = 0;
+    var paddingStarted = false;
+    var lastFour = '';
+    var pending = '';
+    var writeOffset = 0;
+    function decodeBlock(block) {
+      if (!output || !block.length) return;
+      if (block.indexOf('=') >= 0) throw new Error('Invalid Base64.');
+      var binary;
+      try { binary = atob(block); }
+      catch (error) { throw new Error('Invalid Base64.'); }
+      if (writeOffset + binary.length > output.length)
+        throw new Error('Invalid Base64.');
+      for (var i = 0; i < binary.length; ++i)
+        output[writeOffset++] = binary.charCodeAt(i);
+    }
+    return {
+      write: function (part) {
+        length += part.length;
+        for (var i = 0; i < part.length; ++i) {
+          var character = part.charAt(i);
+          if (character === '=') {
+            paddingStarted = true;
+            if (++padding > 2) throw new Error('Invalid Base64.');
+          } else if (paddingStarted || alphabet.indexOf(character) < 0) {
+            throw new Error('Invalid Base64.');
+          }
+        }
+        lastFour = (lastFour + part).slice(-4);
+        if (output) {
+          var combined = pending + part;
+          var processLength = Math.max(0, Math.floor((combined.length - 4) / 4) * 4);
+          decodeBlock(combined.slice(0, processLength));
+          pending = combined.slice(processLength);
+        }
+      },
+      finish: function () {
+        if (!length || length % 4 !== 0 || lastFour.length !== 4)
+          throw new Error('Invalid Base64.');
+        if (padding === 1) {
+          if (lastFour.charAt(3) !== '=' || lastFour.charAt(2) === '=' ||
+              alphabet.indexOf(lastFour.charAt(2)) % 4 !== 0)
+            throw new Error('Invalid Base64.');
+        } else if (padding === 2) {
+          if (lastFour.slice(-2) !== '==' ||
+              alphabet.indexOf(lastFour.charAt(1)) % 16 !== 0)
+            throw new Error('Invalid Base64.');
+        } else if (lastFour.indexOf('=') >= 0) {
+          throw new Error('Invalid Base64.');
+        }
+        if (output) {
+          if (pending.length !== 4) throw new Error('Invalid Base64.');
+          decodeBlock(pending);
+          if (writeOffset !== output.length) throw new Error('Invalid Base64.');
+        }
+        return { length: length, padding: padding };
+      }
+    };
+  }
+
+  async function readLegacyImportEnvelope(file, expectedLengths, decode) {
+    var cursor = createLegacyImportCursor(file);
+    var seen = Object.create(null);
+    var lengths = {};
+    var decoded = {};
+    var names = Object.keys(saveKeys);
+    await cursor.skipWhitespace();
+    await cursor.expect('{');
+    while (true) {
+      await cursor.skipWhitespace();
+      if (await cursor.peek() === '}') {
+        await cursor.read();
+        break;
+      }
+      var key = await cursor.readSmallString();
+      if (seen[key]) throw new Error('Invalid JSON file.');
+      seen[key] = true;
+      await cursor.skipWhitespace();
+      await cursor.expect(':');
+      await cursor.skipWhitespace();
+      if (key === 'app' || key === 'exportedAt') {
+        var stringValue = await cursor.readSmallString();
+        if (key === 'app') decoded.app = stringValue;
+      } else if (key === 'version') {
+        var version = Number(await cursor.readPrimitive());
+        if (version !== 1) throw new Error('Unsupported save format.');
+        decoded.version = version;
+      } else if (key === 'files') {
+        await cursor.expect('{');
+        var seenFiles = Object.create(null);
+        while (true) {
+          await cursor.skipWhitespace();
+          if (await cursor.peek() === '}') {
+            await cursor.read();
+            break;
+          }
+          var name = await cursor.readSmallString();
+          if (!Object.prototype.hasOwnProperty.call(saveKeys, name) || seenFiles[name])
+            throw new Error('Invalid save files.');
+          seenFiles[name] = true;
+          await cursor.skipWhitespace();
+          await cursor.expect(':');
+          await cursor.skipWhitespace();
+          var output = null;
+          if (decode) {
+            var expected = expectedLengths[name];
+            output = new Uint8Array(expected.length / 4 * 3 - expected.padding);
+          }
+          var consumer = createLegacyBase64Consumer(output);
+          var stats = await cursor.readBase64String(consumer);
+          if (expectedLengths &&
+              (stats.length !== expectedLengths[name].length ||
+               stats.padding !== expectedLengths[name].padding))
+            throw new Error('Invalid Base64.');
+          if (decode) decoded[name] = output;
+          else lengths[name] = stats;
+          await cursor.skipWhitespace();
+          var separator = await cursor.peek();
+          if (separator === ',') {
+            await cursor.read();
+            continue;
+          }
+          if (separator === '}') {
+            await cursor.read();
+            break;
+          }
+          throw new Error('Invalid JSON file.');
+        }
+      } else {
+        throw new Error('Unsupported save format.');
+      }
+      await cursor.skipWhitespace();
+      var separator = await cursor.peek();
+      if (separator === ',') {
+        await cursor.read();
+        continue;
+      }
+      if (separator === '}') {
+        await cursor.read();
+        break;
+      }
+      throw new Error('Invalid JSON file.');
+    }
+    await cursor.skipWhitespace();
+    if (await cursor.peek() !== null) throw new Error('Invalid JSON file.');
+    if (!seen.app || !seen.version || !seen.exportedAt || !seen.files ||
+        decoded.app !== 'GeometryDashWebport' || decoded.version !== 1 ||
+        Object.keys(decode ? decoded : lengths).length !== names.length)
+      throw new Error('Unsupported save format.');
+    if (names.some(function (name) {
+      return !Object.prototype.hasOwnProperty.call(decode ? decoded : lengths, name);
+    }))
+      throw new Error('Invalid save files.');
+    return decode ? decoded : { lengths: lengths };
+  }
+
+  async function parseLegacyImport(file) {
+    var firstPass = await readLegacyImportEnvelope(file, null, false);
+    var decoded = await readLegacyImportEnvelope(file, firstPass.lengths, true);
+    var names = Object.keys(saveKeys);
+    for (var i = 0; i < names.length; ++i)
+      await validateSaveData(decoded[names[i]], names[i]);
     return decoded;
   }
   async function parseBinaryImport(file) {
@@ -2040,8 +2278,7 @@ ensureTimer();
         'Unsupported save format.', 'Invalid save files.',
         'Invalid JSON file.', 'Invalid Base64.',
         'Invalid Geometry Dash save file.',
-        'Save validation is not supported by this browser.',
-        'Legacy JSON imports are limited to 64 MB. Export a new save file first.'
+        'Save validation is not supported by this browser.'
       ];
       setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
         'Invalid or incompatible file.', true);
