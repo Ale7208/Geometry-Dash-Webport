@@ -382,7 +382,7 @@ test('WISP doFetch inherits the signal from a Request when init.signal is absent
 });
 
 test('Newgrounds MP3 requests use Hostless OpenDash while preserving the official audio host', () => {
-  const code = between('function __gdNgProxyMp3Url(', '\\nfunction __gdNgStoreSongInfo');
+  const code = between('function __gdNgProxyMp3Url(', '\nfunction __gdNgStoreSongInfo');
   const proxyBase = 'https://gd-odproxy.hostless.app/odproxy/';
   const context = evaluate(code, {
     window: {
