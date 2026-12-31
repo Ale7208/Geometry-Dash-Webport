@@ -1613,6 +1613,28 @@ ensureTimer();
     if (encodeBase64(bytes) !== value) throw new Error('Invalid Base64.');
     return bytes;
   }
+  function validateSaveData(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 16)
+      throw new Error('Invalid Geometry Dash save file.');
+    var encoded = '';
+    for (var i = 0; i < 16; ++i) {
+      var character = bytes[i] ^ 0x0b;
+      if (character > 0x7f)
+        throw new Error('Invalid Geometry Dash save file.');
+      encoded += String.fromCharCode(character);
+    }
+    encoded = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    if (!/^[A-Za-z0-9+/]{16}$/.test(encoded))
+      throw new Error('Invalid Geometry Dash save file.');
+    var header;
+    try { header = atob(encoded.slice(0, 4)); }
+    catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
+    if (header.charCodeAt(0) !== 0x1f ||
+        header.charCodeAt(1) !== 0x8b ||
+        header.charCodeAt(2) !== 0x08)
+      throw new Error('Invalid Geometry Dash save file.');
+  }
+  var MAX_IMPORT_SIZE = 1024 * 1024 * 1024;
   var saveKeys = {
     'CCGameManager.dat': 'AppData/CCGameManager.dat',
     'CCLocalLevels.dat': 'AppData/CCLocalLevels.dat'
@@ -1671,6 +1693,7 @@ ensureTimer();
     var decoded = {};
     names.forEach(function (name) {
       decoded[name] = decodeBase64(data.files[name]);
+      validateSaveData(decoded[name]);
     });
     return decoded;
   }
@@ -1710,12 +1733,21 @@ ensureTimer();
     location.reload();
   }
   async function importProgress(file) {
+    if (!file || !Number.isFinite(file.size)) {
+      setStatus('Invalid import file.', true);
+      return;
+    }
+    if (file.size > MAX_IMPORT_SIZE) {
+      setStatus('Import file exceeds the 1 GB limit.', true);
+      return;
+    }
     var decoded;
     try { decoded = parseImport(await file.text()); }
     catch (error) {
       var validationErrors = [
         'Unsupported save format.', 'Invalid save files.',
-        'Invalid JSON file.', 'Invalid Base64.'
+        'Invalid JSON file.', 'Invalid Base64.',
+        'Invalid Geometry Dash save file.'
       ];
       setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
         'Invalid or incompatible file.', true);
@@ -1739,7 +1771,15 @@ ensureTimer();
           bytes: bytes.slice().buffer,
           ts: Date.now()
         };
-        newBackups['prev:' + name] = undefined;
+        var previousBackup = oldBackups['cur:' + name] ||
+          oldBackups['prev:' + name];
+        if (!previousBackup && oldSaves[saveKeys[name]] != null) {
+          previousBackup = {
+            bytes: asBytes(oldSaves[saveKeys[name]]).slice().buffer,
+            ts: Date.now()
+          };
+        }
+        newBackups['prev:' + name] = previousBackup;
       });
       try {
         await writeRecords('gdwasm_saves', newSaves);
