@@ -128,11 +128,12 @@ The first one starts with `?`. If you want to use more than one, join them with 
 
 ### Advanced and debugging
 
+Online Geometry Dash API and Newgrounds audio requests always use the configured Hostless odproxy endpoint. Proxy selection is not available through URL parameters.
+
 | Parameter | What it does |
 |---|---|
 | `?debug` | Turns on debug mode: shows a console on screen and records detailed technical messages. Useful when you report a bug in the Issues section. |
 | `?debug&hostlog` | Only works together with `?debug`. Also sends some of the debug messages to the page's debug log. Meant for developers. |
-| `?proxy=<address>` | Chooses which of the project's proxy servers (the intermediate servers the game uses to reach Geometry Dash's servers) you want to use. Only addresses from the project's built-in list are accepted, and your choice is saved in your browser. |
 | `?jobs=4` | Sets how many tasks the game runs at the same time, from 1 to 8 (default is 2). For advanced users. |
 | `?noscramjet` | Turns off Scramjet, an extra tool the page can use to route its connections. Only try it if something fails to load. |
 | `?sw=0` | Stops the page from registering its service worker (a background helper that browsers use, for example, to keep files saved for offline use). |
