@@ -1595,24 +1595,6 @@ ensureTimer();
       return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     throw new Error('The save file is invalid.');
   }
-  function encodeBase64(bytes) {
-    var binary = '';
-    for (var offset = 0; offset < bytes.length; offset += 0x8000)
-      binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + 0x8000));
-    return btoa(binary);
-  }
-  function decodeBase64(value) {
-    if (typeof value !== 'string' || value.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]*={0,2}$/.test(value) ||
-        (value.indexOf('=') >= 0 && value.indexOf('=') < value.length - 2))
-      throw new Error('Invalid Base64.');
-    var binary;
-    try { binary = atob(value); }
-    catch (error) { throw new Error('Invalid Base64.'); }
-    var bytes = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  }
   async function validateSaveData(bytes, expectedName) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 16)
       throw new Error('Invalid Geometry Dash save file.');
