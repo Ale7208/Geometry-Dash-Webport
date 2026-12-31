@@ -150,6 +150,15 @@ test('backup rotation prefers a distinct live save and avoids duplicate backups'
     api.selectPreviousBackup(imported, currentBackup, previousBackup, imported),
     currentBackup
   );
+  const duplicateCurrent = { bytes: imported.buffer, ts: 3 };
+  assert.equal(
+    api.selectPreviousBackup(imported, duplicateCurrent, previousBackup, imported),
+    previousBackup
+  );
+  assert.equal(
+    api.selectPreviousBackup(null, duplicateCurrent, previousBackup, imported),
+    previousBackup
+  );
   assert.equal(
     api.selectPreviousBackup(new Uint8Array(0), currentBackup, previousBackup, imported),
     currentBackup
