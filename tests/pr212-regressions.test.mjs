@@ -353,30 +353,6 @@ test('Hostless Request body buffering rejects promptly when the effective signal
   assert.equal(sent, false);
 });
 
-test('Hostless Request reconstruction preserves explicit fetch priority', async () => {
-  class PriorityRequest extends Request {
-    constructor(input, init) {
-      super(input, init);
-      this.priority = init?.priority ?? input?.priority ?? 'auto';
-    }
-  }
-  let sent;
-  const code = 'var nativeFetch=window.fetch.bind(window);\n' + between('function scoreAbortReason(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
-  const context = evaluate(code, {
-    Request: PriorityRequest,
-    window: {
-      fetch: async request => { sent = request; return new Response('ok'); },
-      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
-      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
-    }
-  });
-  const request = new PriorityRequest('https://www.boomlings.com/database/getGJLevels21.php', {
-    method: 'POST', body: 'level=1', priority: 'high'
-  });
-  await context.hostlessFetch(request, undefined, request.url);
-  assert.equal(sent.priority, 'high');
-});
-
 test('local-score XHR abort at readyState 2 follows the native DONE, abort, loadend sequence', () => {
   const { context, xhr, timers } = createLocalScoreHarness({
     onEvent(event) { if (event.type === 'readystatechange' && this.readyState === 2) this.abort(); }
@@ -458,6 +434,8 @@ test('local-score XHR abort after completion resets state without cancellation e
   assert.equal(xhr.status, 0);
   assert.equal(xhr.responseText, '');
   assert.equal(xhr.response, null);
+  assert.equal(xhr.getResponseHeader('content-type'), null);
+  assert.equal(xhr.getAllResponseHeaders(), '');
   assert.deepEqual(xhr.events, completedEvents);
   assert.equal(xhr.nativeAbortCalls, 1);
 });
@@ -505,4 +483,59 @@ test('local-score XHR emits loadend when a load listener reopens the XHR', () =>
   [...timers.values()][0]();
   assert.deepEqual(xhr.events.slice(-2).map(event => event.type), ['load', 'loadend']);
   assert.equal(xhr.reopened, true);
+});
+
+test('aborting a synthetic score XHR preserves a replacement request abort handler', () => {
+  const target = 'https://www.boomlings.com/database/updateGJUserScore22.php';
+  let context;
+  const harness = createLocalScoreHarness({
+    withOpen: true,
+    onEvent(event) {
+      if (event.type === 'readystatechange' && this.readyState === 4 && this.replaceOnAbort) {
+        this.replaceOnAbort = false;
+        this.open('POST', target);
+        context.localScoreXhr(this, target);
+      }
+    }
+  });
+  context = harness.context;
+  const { xhr, timers } = harness;
+  xhr.open('POST', target);
+  context.localScoreXhr(xhr, target);
+  xhr.replaceOnAbort = true;
+  xhr.abort();
+  assert.equal(typeof xhr.__gdLocalScoreAbort, 'function');
+  assert.equal(timers.size, 1);
+  xhr.abort();
+  assert.equal(xhr.readyState, 0);
+  assert.equal(timers.size, 0);
+});
+
+test('Hostless fetch forwards init priority without adding a property to Request', async () => {
+  const code = 'var nativeFetch=window.fetch.bind(window);\n' +
+    between('function scoreUpdate(', 'function restoreNativeXhrProperties(');
+  const priorities = [];
+  const TrackedRequest = new Proxy(Request, {
+    construct(target, args) {
+      priorities.push(args[1] && args[1].priority);
+      return Reflect.construct(target, args);
+    }
+  });
+  let sent;
+  const context = evaluate(code, {
+    Request: TrackedRequest,
+    window: {
+      fetch: async request => { sent = request; return new Response('ok'); },
+      __gdProxyTarget: url => url,
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  await context.window.fetch('https://www.boomlings.com/database/updateGJUserScore22.php', {
+    method: 'POST',
+    body: 'accountID=1&gjp2=abc&stars=1',
+    priority: 'high'
+  });
+  assert.equal(priorities.at(-1), 'high');
+  assert.equal(Object.hasOwn(sent, 'priority'), false);
 });

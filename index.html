@@ -148,13 +148,14 @@ function missingScoreSession(body){if(body==null)return true;var params=scorePar
 function fetchMissingScoreSession(input){if(typeof Request==="undefined"||!(input instanceof Request))return Promise.resolve(true);var contentType=input.headers.get("content-type")||"";return readRequestBody(input,function(){var copy=input.clone();return /^multipart\/form-data(?:;|$)/i.test(contentType)?copy.formData():copy.text();}).then(missingScoreSession,function(){var reason=scoreAbortReason(input);if(reason)throw reason;return false;});}
 function scoreAbortReason(request){if(!request.signal||!request.signal.aborted)return null;return request.signal.reason||new DOMException("The operation was aborted.","AbortError");}
 function readRequestBody(request,read){var reason=scoreAbortReason(request);if(reason)return Promise.reject(reason);var signal=request.signal;if(!signal)return Promise.resolve().then(read);return new Promise(function(resolve,reject){var settled=false;function finish(handler,value){if(settled)return;settled=true;signal.removeEventListener("abort",onAbort);handler(value);}function onAbort(){finish(reject,scoreAbortReason(request));}signal.addEventListener("abort",onAbort,{once:true});if(signal.aborted){onAbort();return;}Promise.resolve().then(read).then(function(value){finish(resolve,value);},function(error){finish(reject,error);});});}
-function hostlessFetch(input,init,target){
+function hostlessFetch(input,init,target,priority){
+  if(priority===undefined&&init&&init.priority!==undefined)priority=init.priority;
   var url=window.__gdProxyBuild(window.__gdHostlessProxyBase,target);
   if(typeof Request!=="undefined"&&input instanceof Request){
     var effective;
     try{effective=new Request(input,init);}catch(error){return Promise.reject(error);}
     return readRequestBody(effective,function(){return effective.clone().arrayBuffer();}).then(function(body){
-      var options={method:effective.method,headers:effective.headers,credentials:effective.credentials,mode:effective.mode,cache:effective.cache,redirect:effective.redirect,referrer:effective.referrer,referrerPolicy:effective.referrerPolicy,integrity:effective.integrity,keepalive:effective.keepalive,signal:effective.signal};if("priority" in effective)options.priority=effective.priority;
+      var options={method:effective.method,headers:effective.headers,credentials:effective.credentials,mode:effective.mode,cache:effective.cache,redirect:effective.redirect,referrer:effective.referrer,referrerPolicy:effective.referrerPolicy,integrity:effective.integrity,keepalive:effective.keepalive,signal:effective.signal};var requestPriority=priority;if(requestPriority===undefined&&"priority" in effective)requestPriority=effective.priority;if(requestPriority!==undefined)options.priority=requestPriority;
       if(effective.method!=="GET"&&effective.method!=="HEAD")options.body=body;
       return nativeFetch(new Request(url,options));
     });
@@ -170,7 +171,7 @@ window.fetch=function(input,init){
   if(scoreUpdate(target,method)){
     var effectiveRequest;
     try{effectiveRequest=new Request(input,init);}catch(error){return Promise.reject(error);}
-    var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)return Promise.reject(abortReason);return fetchMissingScoreSession(effectiveRequest).then(function(missing){var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)throw abortReason;return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(effectiveRequest,undefined,target);});
+    var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)return Promise.reject(abortReason);return fetchMissingScoreSession(effectiveRequest).then(function(missing){var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)throw abortReason;return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(effectiveRequest,undefined,target,init&&init.priority);});
   }
   if(window.__gdNgFetchWithSongCapture)return window.__gdNgFetchWithSongCapture(input,init,target);
   return hostlessFetch(input,init,target);
@@ -195,7 +196,7 @@ XMLHttpRequest.prototype.open=function(method,url){
 function localScoreXhr(xhr,target){
   var state=1,completed=false,failed=false,token=xhr.__gdLocalScoreRequestToken;
   function define(name,get){Object.defineProperty(xhr,name,{configurable:true,get:get});}
-  function finishAbort(){state=0;xhr.__gdProxyScoreTarget=null;xhr.__gdLocalScoreAbort=null;xhr.__gdLocalScoreAborting=false;xhr.__gdLocalScoreFinishAbort=null;}
+  function finishAbort(){state=0;failed=true;xhr.__gdProxyScoreTarget=null;xhr.__gdLocalScoreAbort=null;xhr.__gdLocalScoreAborting=false;xhr.__gdLocalScoreFinishAbort=null;}
   function abortLocalScore(){
     if(completed){if(state===4){finishAbort();return "done";}return false;}
     completed=true;failed=true;
@@ -233,8 +234,8 @@ XMLHttpRequest.prototype.abort=function(){
     var requestToken=this.__gdLocalScoreRequestToken;
     var abortLocalScore=this.__gdLocalScoreAbort;
     var outcome=abortLocalScore();
-    this.__gdLocalScoreAbort=null;
     if(this.__gdLocalScoreRequestToken!==requestToken)return;
+    this.__gdLocalScoreAbort=null;
     if(outcome==="done")return nativeAbort.apply(this,arguments);
     if(outcome==="cancelled"){
       try{return nativeAbort.apply(this,arguments);}
