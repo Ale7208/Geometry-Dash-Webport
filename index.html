@@ -2301,30 +2301,50 @@ ensureTimer();
         return saveKeys[name];
       });
       var oldSaves = await readRecords('gdwasm_saves', saveKeysList);
-      var oldBackups = await readRecords('gdwasm_backup', backupKeys);
       var newSaves = {};
       var newBackups = {};
-      Object.keys(saveKeys).forEach(function (name) {
+      var saveNames = Object.keys(saveKeys);
+      for (var i = 0; i < saveNames.length; ++i) {
+        var name = saveNames[i];
         var bytes = decoded[name];
         newSaves[saveKeys[name]] = bytes.buffer;
         newBackups['cur:' + name] = {
           bytes: bytes.buffer,
           ts: Date.now()
         };
+
+        var liveSave = oldSaves[saveKeys[name]];
+        var liveBytes = liveSave != null ? asBytes(liveSave) : null;
+        var liveIsDifferent = liveBytes && liveBytes.byteLength > 0 &&
+          liveBytes.byteLength !== bytes.byteLength;
+        if (liveBytes && liveBytes.byteLength === bytes.byteLength) {
+          liveIsDifferent = false;
+          for (var j = 0; j < bytes.length; ++j) {
+            if (liveBytes[j] !== bytes[j]) {
+              liveIsDifferent = true;
+              break;
+            }
+          }
+        }
+        var backupRecords = {};
+        if (!liveIsDifferent) {
+          backupRecords = await readRecords('gdwasm_backup', [
+            'cur:' + name, 'prev:' + name
+          ]);
+        }
         newBackups['prev:' + name] = selectPreviousBackup(
-          oldSaves[saveKeys[name]],
-          oldBackups['cur:' + name],
-          oldBackups['prev:' + name],
+          liveSave,
+          backupRecords['cur:' + name],
+          backupRecords['prev:' + name],
           bytes
         );
-      });
+      }
       try {
         await writeRecords('gdwasm_saves', newSaves);
         await writeRecords('gdwasm_backup', newBackups);
       } catch (error) {
         try {
           await writeRecords('gdwasm_saves', oldSaves);
-          await writeRecords('gdwasm_backup', oldBackups);
         } catch (rollbackError) {
           throw new Error('Could not complete the import.');
         }
