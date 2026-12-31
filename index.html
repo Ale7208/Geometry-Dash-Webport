@@ -468,7 +468,7 @@ function __gdNgCleanMp3Url(raw) {
   try {
     var u = new URL(s);
     var host = u.hostname.toLowerCase();
-    if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') return null;
+    if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com' && host !== 'geometrydashcontent.b-cdn.net') return null;
     if (!/\.mp3$/i.test(u.pathname)) return null;
     return u.href;
   } catch (_) {
@@ -494,12 +494,15 @@ function __gdNgLooksLikeSongResponse(response) {
 function __gdNgProxyMp3Url(mp3Url) {
   var u = new URL(String(mp3Url || ''));
   var host = u.hostname.toLowerCase();
-  if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') {
-    throw new TypeError('Newgrounds song URL is not on an official audio host');
+  if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com' && host !== 'geometrydashcontent.b-cdn.net') {
+    throw new TypeError('Newgrounds song URL is not on a supported official audio host');
   }
   if (!window.__gdHostlessProxyBase || typeof window.__gdProxyBuild !== 'function') {
     throw new Error('Hostless audio proxy is not configured');
   }
+  /* Legacy Geometry Dash content links are kept byte-for-byte and sent through
+     the same Hostless odproxy route. The proxy handles this CDN directly;
+     modern Newgrounds audio.ngfiles.com URLs keep their existing path. */
   return window.__gdProxyBuild(window.__gdHostlessProxyBase, u.href);
 }
 
