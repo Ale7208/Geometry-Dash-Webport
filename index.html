@@ -578,9 +578,13 @@ __gdNgWispWithSongCapture = async function(input, init, target) {
     ''
   );
 
-  if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(rawTarget)) {
+  if (/\/database\/(?:getGJSongInfo|getGJLevels21)\.php(?:[?#]|$)/i.test(rawTarget)) {
     try {
-      response.clone().text().then(__gdNgStoreSongInfo).catch(function(){});
+      var isLevelList = /\/database\/getGJLevels21\.php(?:[?#]|$)/i.test(rawTarget);
+      response.clone().text().then(function(body) {
+        if (isLevelList) __gdNgStoreSongInfoList(body);
+        else __gdNgStoreSongInfo(body);
+      }).catch(function(){});
     } catch (_) {}
   }
 
