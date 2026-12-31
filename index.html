@@ -1661,7 +1661,7 @@ ensureTimer();
     } finally {
       reader.releaseLock();
     }
-    if (!/<plist\\b/i.test(prefix) || !/<dict\\b/i.test(prefix))
+    if (!/<plist\b/i.test(prefix) || !/<dict\b/i.test(prefix))
       throw new Error('Invalid Geometry Dash save file.');
   }
   var MAX_IMPORT_SIZE = 1024 * 1024 * 1024;
