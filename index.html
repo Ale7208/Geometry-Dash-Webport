@@ -1613,13 +1613,12 @@ ensureTimer();
     for (var i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
     return bytes;
   }
-  async function validateSaveData(bytes) {
+  async function validateSaveData(bytes, expectedName) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 16)
       throw new Error('Invalid Geometry Dash save file.');
     if (typeof DecompressionStream !== 'function' ||
         typeof ReadableStream !== 'function' || typeof TransformStream !== 'function')
-      throw new Error('Save validation is not supported by this browser.',
-        'Legacy JSON imports are limited to 64 MB. Export a new save file first.');
+      throw new Error('Save validation is not supported by this browser.');
 
     var source = new ReadableStream({
       start: function (controller) {
@@ -1650,8 +1649,12 @@ ensureTimer();
         }
         var complete = encoded.slice(0, completeLength);
         this.pending = encoded.slice(completeLength);
-        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(complete))
-          throw new Error('Invalid Geometry Dash save file.');
+        if (!/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<dict\b[^>]*>/i.test(prefix) ||
+        !/<\/dict>\s*<\/plist>\s*$/i.test(tail))
+      throw new Error('Invalid Geometry Dash save file.');
+    if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
+        (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
+      throw new Error('Invalid Geometry Dash save file.');
         if (complete.indexOf('=') >= 0) {
           if (this.pending.length)
             throw new Error('Invalid Geometry Dash save file.');
@@ -1693,12 +1696,19 @@ ensureTimer();
     var decoder = new TextDecoder();
     var prefix = '';
     var tail = '';
+    var markerWindow = '';
+    var hasGameManagerMarker = false;
+    var hasLocalLevelsMarker = false;
     try {
       while (true) {
         var result = await reader.read();
         if (result.done) break;
         var text = decoder.decode(result.value, { stream: true });
         if (prefix.length < 1024) prefix += text.slice(0, 1024 - prefix.length);
+        var markerText = markerWindow + text;
+        if (markerText.indexOf('playerUDID') >= 0) hasGameManagerMarker = true;
+        if (markerText.indexOf('LLM_01') >= 0) hasLocalLevelsMarker = true;
+        markerWindow = markerText.slice(-32);
         tail = (tail + text).slice(-128);
       }
       var finalText = decoder.decode();
@@ -1784,7 +1794,7 @@ ensureTimer();
     for (var i = 0; i < names.length; ++i) {
       var name = names[i];
       decoded[name] = decodeBase64(data.files[name]);
-      await validateSaveData(decoded[name]);
+      await validateSaveData(decoded[name], name);
     }
     return decoded;
   }
@@ -1809,7 +1819,7 @@ ensureTimer();
     var offset = BINARY_SAVE_HEADER_SIZE;
     for (var j = 0; j < names.length; ++j) {
       var bytes = new Uint8Array(await file.slice(offset, offset + lengths[j]).arrayBuffer());
-      await validateSaveData(bytes);
+      await validateSaveData(bytes, names[j]);
       decoded[names[j]] = bytes;
       offset += lengths[j];
     }
@@ -1902,13 +1912,25 @@ ensureTimer();
         var previousBackup = null;
         if (liveSave != null && asBytes(liveSave).byteLength > 0) {
           var liveBytes = asBytes(liveSave);
-          previousBackup = {
-            bytes: liveBytes.byteOffset === 0 &&
-              liveBytes.byteLength === liveBytes.buffer.byteLength
-              ? liveBytes.buffer : liveBytes.slice().buffer,
-            ts: Date.now()
-          };
-        } else {
+          var sameAsImported = liveBytes.byteLength === bytes.byteLength;
+          if (sameAsImported) {
+            for (var b = 0; b < bytes.length; ++b) {
+              if (liveBytes[b] !== bytes[b]) {
+                sameAsImported = false;
+                break;
+              }
+            }
+          }
+          if (!sameAsImported) {
+            previousBackup = {
+              bytes: liveBytes.byteOffset === 0 &&
+                liveBytes.byteLength === liveBytes.buffer.byteLength
+                ? liveBytes.buffer : liveBytes.slice().buffer,
+              ts: Date.now()
+            };
+          }
+        }
+        if (!previousBackup) {
           previousBackup = oldBackups['cur:' + name] ||
             oldBackups['prev:' + name] || null;
         }
