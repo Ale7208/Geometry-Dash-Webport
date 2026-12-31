@@ -160,7 +160,11 @@ window.fetch=function(input,init){
   var target=window.__gdProxyTarget(raw);
   if(target===null)return nativeFetch(input,init);
   var method=(init&&init.method)||(input&&input.method)||"GET";
-  if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(input,init,target);});
+  if(scoreUpdate(target,method)){
+    var effectiveRequest;
+    try{effectiveRequest=new Request(input,init);}catch(error){return Promise.reject(error);}
+    return fetchMissingScoreSession(effectiveRequest).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(effectiveRequest,undefined,target);});
+  }
   if(window.__gdNgFetchWithSongCapture)return window.__gdNgFetchWithSongCapture(input,init,target);
   return hostlessFetch(input,init,target);
 };
