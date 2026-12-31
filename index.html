@@ -492,15 +492,10 @@ function __gdNgLooksLikeSongResponse(response) {
 }
 
 function __gdNgProxyMp3Url(mp3Url) {
-  try {
-    var u = new URL(mp3Url);
-    var host = u.hostname.toLowerCase();
-    if (host === 'audio.ngfiles.com' || host === 'audio-download.ngfiles.com') {
-      u.hostname = 'ngfiles-proxy.b-cdn.net';
-      return u.href;
-    }
-  } catch (_) {}
-  return mp3Url;
+  /* Keep the canonical URL returned by Geometry Dash unchanged.
+     The ngfiles-proxy.b-cdn.net rewrite is not a verified Newgrounds endpoint
+     and can return the hotlink-denial audio instead of the requested track. */
+  return String(mp3Url || '');
 }
 
 function __gdNgStoreSongInfo(text) {
