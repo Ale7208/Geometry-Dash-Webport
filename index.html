@@ -1758,7 +1758,7 @@ ensureTimer();
       } else if (tagStack.length === 1 && !rootDictSeen) {
         if (name !== 'dict') throw new Error('Invalid Geometry Dash save file.');
         rootDictSeen = true;
-      } else if (!tagStack.length) {
+      } else if (tagStack.length === 1 || !tagStack.length) {
         throw new Error('Invalid Geometry Dash save file.');
       }
       if (name === 'k' || name === 'key') {
