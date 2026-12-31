@@ -98,7 +98,7 @@ async function fetchRedirects(fetchImpl,initialUrl,method,headers,body,signal) {
     if(next.protocol!=="https:"||next.username||next.password||next.port||!isAllowedHost(next.hostname)){
       try{await response.body?.cancel();}catch{}return new Response("Upstream redirect target is not allowed.",{status:502});
     }
-    if(next.origin!==target.origin){currentHeaders.delete("authorization");currentHeaders.delete("proxy-authorization");}
+    if(next.origin!==target.origin){for(const name of ["authorization","proxy-authorization","cookie","cookie2","x-api-key","api-key","x-auth-token","x-access-token","x-refresh-token","x-csrf-token","x-xsrf-token"])currentHeaders.delete(name);}
     if(response.status===303||((response.status===301||response.status===302)&&currentMethod==="POST")){
       currentMethod="GET";currentBody=undefined;currentHeaders.delete("content-type");currentHeaders.delete("content-encoding");
     }
