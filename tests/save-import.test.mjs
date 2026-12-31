@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const helpersStart = html.indexOf('  function asBytes(value) {');
+const helpersEnd = html.indexOf('  var MAX_IMPORT_SIZE =', helpersStart);
+const importEnd = html.indexOf('  async function pauseSaves()', helpersEnd);
+assert.ok(helpersStart >= 0 && helpersEnd > helpersStart && importEnd > helpersEnd);
+
+const context = vm.createContext({
+  Uint8Array, ArrayBuffer, DataView, Blob, TextEncoder, TextDecoder,
+  ReadableStream, TransformStream, DecompressionStream, CompressionStream,
+  Response, atob, btoa, Date, Object, Number, Math, Error, String, RegExp,
+  setTimeout, clearTimeout, console
+});
+vm.runInContext(
+  html.slice(helpersStart, helpersEnd) + html.slice(helpersEnd - (importEnd - helpersEnd), importEnd) +
+  '\nthis.saveImportApi = { asBytes, decodeBase64, validateSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
+  context
+);
+const api = context.saveImportApi;
+
+async function makeSave(xml) {
+  const stream = new CompressionStream('gzip');
+  const writer = stream.writable.getWriter();
+  await writer.write(new TextEncoder().encode(xml));
+  await writer.close();
+  const compressed = new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  let binary = '';
+  for (const byte of compressed) binary += String.fromCharCode(byte);
+  const base64 = btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  const encrypted = new Uint8Array(base64.length);
+  for (let i = 0; i < base64.length; i++) encrypted[i] = base64.charCodeAt(i) ^ 0x0b;
+  return encrypted;
+}
+
+const managerXml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+const levelsXml = '<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>';
+
+test('large Base64 validation does not use a stack-growing repeated group', () => {
+  const encoded = 'A'.repeat(6 * 1024 * 1024);
+  assert.equal(api.decodeBase64(encoded).byteLength, 4.5 * 1024 * 1024);
+});
+
+test('Base64 decoder rejects malformed characters and padding', () => {
+  for (const value of ['AA=A', 'A===', 'AAAA====', 'AA==AAAA', 'A']) {
+    assert.throws(() => api.decodeBase64(value), /Invalid Base64/);
+  }
+});
+
+test('stream validator accepts each expected Geometry Dash save type', async () => {
+  const manager = await makeSave(managerXml);
+  const levels = await makeSave(levelsXml);
+  await api.validateSaveData(manager, 'CCGameManager.dat');
+  await api.validateSaveData(levels, 'CCLocalLevels.dat');
+});
+
+test('stream validator rejects truncated plist data and mismatched save types', async () => {
+  const manager = await makeSave(managerXml);
+  const truncated = await makeSave('<plist><dict>');
+  await assert.rejects(api.validateSaveData(truncated, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(manager, 'CCLocalLevels.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('binary import reads slices and never calls File.text()', async () => {
+  const manager = await makeSave(managerXml);
+  const levels = await makeSave(levelsXml);
+  const header = new ArrayBuffer(16);
+  const bytes = new Uint8Array(header);
+  bytes.set([71, 68, 87, 80]);
+  const view = new DataView(header);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, manager.byteLength, true);
+  view.setUint32(12, levels.byteLength, true);
+  const blob = new Blob([header, manager, levels]);
+  const file = {
+    size: blob.size,
+    slice: blob.slice.bind(blob),
+    text() { throw new Error('binary import must not call File.text()'); }
+  };
+  const result = await api.parseImport(file);
+  assert.equal(result['CCGameManager.dat'].byteLength, manager.byteLength);
+  assert.equal(result['CCLocalLevels.dat'].byteLength, levels.byteLength);
+});
+
+test('binary import rejects inconsistent file lengths', async () => {
+  const manager = await makeSave(managerXml);
+  const levels = await makeSave(levelsXml);
+  const header = new ArrayBuffer(16);
+  new Uint8Array(header).set([71, 68, 87, 80]);
+  const view = new DataView(header);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, manager.byteLength, true);
+  view.setUint32(12, levels.byteLength + 1, true);
+  const blob = new Blob([header, manager, levels]);
+  await assert.rejects(api.parseImport(blob), /Invalid save files/);
+});
+
+test('legacy JSON imports remain supported below the compatibility cap', async () => {
+  const manager = await makeSave(managerXml);
+  const levels = await makeSave(levelsXml);
+  const toBase64 = bytes => {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  };
+  const payload = {
+    app: 'GeometryDashWebport',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    files: {
+      'CCGameManager.dat': toBase64(manager),
+      'CCLocalLevels.dat': toBase64(levels)
+    }
+  };
+  const file = new Blob([JSON.stringify(payload)]);
+  const result = await api.parseImport(file);
+  assert.equal(result['CCGameManager.dat'].byteLength, manager.byteLength);
+  assert.equal(result['CCLocalLevels.dat'].byteLength, levels.byteLength);
+});
+
+test('backup rotation prefers a distinct live save and avoids duplicate backups', () => {
+  const imported = new Uint8Array([1, 2, 3]);
+  const live = new Uint8Array([4, 5, 6]);
+  const currentBackup = { bytes: new Uint8Array([7]).buffer, ts: 1 };
+  const previousBackup = { bytes: new Uint8Array([8]).buffer, ts: 2 };
+
+  assert.deepEqual(
+    Array.from(new Uint8Array(api.selectPreviousBackup(live, currentBackup, previousBackup, imported).bytes)),
+    [4, 5, 6]
+  );
+  assert.equal(
+    api.selectPreviousBackup(imported, currentBackup, previousBackup, imported),
+    currentBackup
+  );
+  assert.equal(
+    api.selectPreviousBackup(new Uint8Array(0), currentBackup, previousBackup, imported),
+    currentBackup
+  );
+});
