@@ -492,10 +492,15 @@ function __gdNgLooksLikeSongResponse(response) {
 }
 
 function __gdNgProxyMp3Url(mp3Url) {
-  /* Keep the canonical URL returned by Geometry Dash unchanged.
-     PR #174's tested resolver used the official CDN host; this alternate
-     hostname has no verified evidence in this repository. */
-  return String(mp3Url || '');
+  var u = new URL(String(mp3Url || ''));
+  var host = u.hostname.toLowerCase();
+  if (host !== 'audio.ngfiles.com' && host !== 'audio-download.ngfiles.com') {
+    throw new TypeError('Newgrounds song URL is not on an official audio host');
+  }
+  if (!window.__gdHostlessProxyBase || typeof window.__gdProxyBuild !== 'function') {
+    throw new Error('Hostless audio proxy is not configured');
+  }
+  return window.__gdProxyBuild(window.__gdHostlessProxyBase, u.href);
 }
 
 function __gdNgStoreSongInfo(text) {
