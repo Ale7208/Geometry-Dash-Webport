@@ -404,6 +404,21 @@ function __gdNgCleanMp3Url(raw) {
   }
 }
 
+function __gdNgLooksLikeSongResponse(response) {
+  try {
+    if (!response || Number(response.status) !== 200) return false;
+    var headers = response.headers;
+    if (headers && typeof headers.get === 'function') {
+      var contentType = String(headers.get('content-type') || '').toLowerCase();
+      if (contentType.indexOf('text/') === 0 || contentType.indexOf('application/json') >= 0) return false;
+      if (headers.get('content-range')) return false;
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function __gdNgProxyMp3Url(mp3Url) {
   try {
     var u = new URL(mp3Url);
@@ -854,7 +869,7 @@ window.__gdNgFetchWithSongCapture = async function(input, init, target) {
         firstError = error;
       }
 
-      if (!firstError && firstResponse && firstResponse.status !== 403 && firstResponse.status !== 404) {
+      if (!firstError && __gdNgLooksLikeSongResponse(firstResponse)) {
         return firstResponse;
       }
 
@@ -874,10 +889,10 @@ window.__gdNgFetchWithSongCapture = async function(input, init, target) {
         signal: songController.signal
       });
 
-      if (!firstResponse || firstResponse.status >= 400) {
+      if (!__gdNgLooksLikeSongResponse(firstResponse)) {
         throw new Error(
-          'Refreshed Newgrounds MP3 returned HTTP ' +
-          String(firstResponse && firstResponse.status || 0)
+          'Refreshed Newgrounds MP3 did not return a complete audio response (HTTP ' +
+          String(firstResponse && firstResponse.status || 0) + ')'
         );
       }
 
