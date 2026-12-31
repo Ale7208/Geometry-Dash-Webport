@@ -64,7 +64,7 @@ test('Hostless fetch preserves the effective Request body and headers', async ()
 });
 
 test('authenticated score fetch snapshots mutable URLSearchParams before session check', async () => {
-  const code = 'var nativeFetch=window.fetch.bind(window);\\n' +
+  const code = 'var nativeFetch=window.fetch.bind(window);\n' +
     between('function scoreUpdate(', 'function restoreNativeXhrProperties(');
   let sent;
   const context = evaluate(code, {
