@@ -17,7 +17,7 @@ const context = vm.createContext({
 });
 vm.runInContext(
   html.slice(helpersStart, importEnd) +
-  '\nthis.saveImportApi = { asBytes, decodeBase64, validateSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
+  '\nthis.saveImportApi = { asBytes, decodeBase64, validateSaveData, validateExportSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
   context
 );
 const api = context.saveImportApi;
@@ -74,6 +74,26 @@ test('stream validator rejects malformed nested XML and marker text outside keys
   const markerInValue = await makeSave('<plist><dict><key>other</key><string>playerUDID</string></dict></plist>');
   await assert.rejects(api.validateSaveData(malformed, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   await assert.rejects(api.validateSaveData(markerInValue, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+test('stream validator requires root-dictionary key/value pairs and save-specific value types', async () => {
+  const missingValue = await makeSave('<plist><dict><key>playerUDID</key></dict></plist>');
+  const nestedMarker = await makeSave('<plist><dict><key>outer</key><dict><key>playerUDID</key><string>x</string></dict></dict></plist>');
+  const managerWrongType = await makeSave('<plist><dict><key>playerUDID</key><integer>42</integer></dict></plist>');
+  const levelsWrongType = await makeSave('<plist><dict><key>LLM_01</key><string>not-a-dictionary</string></dict></plist>');
+  await assert.rejects(api.validateSaveData(missingValue, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(nestedMarker, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(managerWrongType, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(levelsWrongType, 'CCLocalLevels.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('export validation applies the same decompressed-size limit as import', async () => {
+  context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
+  const oversizedManager = await makeSave(
+    '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
+    '</string></dict></plist>'
+  );
+  const levels = await makeSave(levelsXml);
+  await assert.rejects(api.validateExportSaveData(oversizedManager, levels), /Invalid Geometry Dash save file/);
 });
 
 test('stream validator stops when decompressed output exceeds its configured ceiling', async () => {
