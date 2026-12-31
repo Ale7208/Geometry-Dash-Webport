@@ -170,12 +170,13 @@ test("strips sensitive custom headers when a redirect changes origin", async () 
       Authorization: "Bearer private",
       "X-API-Key": "private-key",
       "X-Auth-Token": "private-token",
+      "X-Session-Token": "private-session",
       "X-Trace-Id": "trace-123",
     },
   }));
   assert.equal(response.status, 200);
   assert.equal(calls.length, 2);
-  for (const name of ["authorization", "x-api-key", "x-auth-token"]) {
+  for (const name of ["authorization", "x-api-key", "x-auth-token", "x-session-token"]) {
     assert.equal(calls[1].headers.has(name), false, name);
   }
   assert.equal(calls[1].headers.get("x-trace-id"), "trace-123");
