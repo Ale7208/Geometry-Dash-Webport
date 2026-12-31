@@ -380,3 +380,11 @@ test('WISP doFetch inherits the signal from a Request when init.signal is absent
   await context.doFetch(request, undefined, request.url);
   assert.equal(seenSignal, request.signal);
 });
+
+test('Newgrounds resolver preserves the official CDN URL instead of rewriting to an unverified mirror', () => {
+  const code = between('function __gdNgProxyMp3Url(', '\\nfunction __gdNgStoreSongInfo');
+  const context = evaluate(code);
+  const canonical = 'https://audio.ngfiles.com/469000/469775_track.mp3?f=123';
+  assert.equal(context.__gdNgProxyMp3Url(canonical), canonical);
+  assert.doesNotMatch(code, /ngfiles-proxy\\.b-cdn\\.net/i);
+});
