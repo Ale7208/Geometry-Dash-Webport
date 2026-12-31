@@ -16,7 +16,7 @@ const context = vm.createContext({
   setTimeout, clearTimeout, console
 });
 vm.runInContext(
-  html.slice(helpersStart, helpersEnd) + html.slice(helpersEnd - (importEnd - helpersEnd), importEnd) +
+  html.slice(helpersStart, importEnd) +
   '\nthis.saveImportApi = { asBytes, decodeBase64, validateSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
   context
 );
