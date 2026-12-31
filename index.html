@@ -300,6 +300,8 @@ var __gdNgWispWithSongCapture = function(input, init, target) {
     var raw = String(target || (typeof input === 'string' ? input : (input && input.url)) || '');
     if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(raw)) {
       response.clone().text().then(__gdNgStoreSongInfo).catch(function() {});
+    } else if (/\/database\/getGJLevels21\.php(?:[?#]|$)/i.test(raw)) {
+      response.clone().text().then(__gdNgStoreSongInfoList).catch(function() {});
     }
     return response;
   });
@@ -370,7 +372,7 @@ function __gdNgSongId(url) {
     var u = new URL(String(url || ''));
     var host = u.hostname.toLowerCase();
     if (host !== 'www.newgrounds.com' && host !== 'newgrounds.com') return null;
-    var match = /^\/audio\/download\/(\d{1,12})\/?$/i.exec(u.pathname);
+    var match = /^\/audio\/(?:download|listen)\/(\d{1,12})\/?$/i.exec(u.pathname);
     return match ? match[1] : null;
   } catch (_) {
     return null;
@@ -453,6 +455,56 @@ function __gdNgStoreSongInfo(text) {
   console.log('[gd-ng-resolver] captured song-info MP3 for ' + songId + ' -> ' + link);
 }
 
+
+/* getGJLevels21 embeds the song records used by online levels. Legacy
+   Newgrounds IDs may return -1 from getGJSongInfo, so retain field 2 (name)
+   and field 10 (official MP3 URL) from the embedded records as a fallback. */
+function __gdNgCommitSongRecord(record) {
+  if (!record || !/^\\d{1,12}$/.test(record.id)) return;
+  if (record.name) __gdNgSongNames.set(record.id, record.name);
+  var link = record.link ? __gdNgCleanMp3Url(record.link) : null;
+  if (link) {
+    __gdNgSongInfoLinks.set(record.id, link);
+    __gdNgSongInfoAt.set(record.id, Date.now());
+  }
+  while (__gdNgSongNames.size > __gdNgCacheMax) {
+    __gdNgSongNames.delete(__gdNgSongNames.keys().next().value);
+  }
+  while (__gdNgSongInfoLinks.size > __gdNgCacheMax) {
+    var oldest = __gdNgSongInfoLinks.keys().next().value;
+    __gdNgSongInfoLinks.delete(oldest);
+    __gdNgSongInfoAt.delete(oldest);
+  }
+}
+function __gdNgStoreSongInfoList(text) {
+  var raw = String(text || '');
+  if (!raw) return;
+  var source = raw;
+  var hashParts = raw.split('#');
+  if (hashParts.length >= 3 && hashParts[2]) source = hashParts[2];
+  var chunks = source.indexOf('~:~') >= 0
+    ? source.split('~:~')
+    : source.split(/(?=1~\\|~\\d{1,12}(?:~|$))/g);
+  var stored = 0;
+  for (var c = 0; c < chunks.length && stored < 64; c++) {
+    var fields = chunks[c].split('~|~');
+    var record = null;
+    for (var i = 0; i + 1 < fields.length; i += 2) {
+      var key = String(fields[i] || '').trim();
+      var value = String(fields[i + 1] || '').trim();
+      if (key === '1' && /^\\d{1,12}$/.test(value)) {
+        if (record) { __gdNgCommitSongRecord(record); stored++; }
+        record = {id:value, name:'', link:''};
+      } else if (record && key === '2') {
+        record.name = value;
+      } else if (record && key === '10') {
+        record.link = value;
+      }
+    }
+    if (record) { __gdNgCommitSongRecord(record); stored++; }
+  }
+}
+
 /* Capture exact field-10 MP3 URLs from the game's existing song-info traffic. */
 __gdNgWispWithSongCapture = async function(input, init, target) {
   var response = await __gdNgOriginalBeforeSongCapture.apply(this, arguments);
@@ -499,6 +551,50 @@ window.__gdNgFetchWithSongCapture = __gdNgWispWithSongCapture;
   };
   try { Object.defineProperty(XMLHttpRequest.prototype, '__gdNgSongInfoCaptureV4', {value:true, configurable:true}); } catch (_) {}
 })();
+
+/* Query the same level-search endpoint that supplies embedded song metadata.
+   This is the reliable fallback when the dedicated song-info endpoint returns -1. */
+async function __gdNgGetEmbeddedSongInfo(songId, forceRefresh) {
+  var id = String(songId || '');
+  if (!forceRefresh && (__gdNgSongInfoLinks.has(id) || __gdNgSongNames.has(id))) {
+    return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
+  }
+  var params = new URLSearchParams();
+  params.set('secret', 'Wmfd2893gb');
+  params.set('gameVersion', '22');
+  params.set('binaryVersion', '51');
+  params.set('dvs', '3');
+  params.set('type', '0');
+  params.set('str', '');
+  params.set('song', id);
+  params.set('customSong', '1');
+  params.set('page', '0');
+  params.set('total', '0');
+  params.set('diff', '-');
+  params.set('len', '-');
+  params.set('uncompleted', '0');
+  params.set('onlyCompleted', '0');
+  params.set('featured', '0');
+  params.set('original', '0');
+  params.set('twoPlayer', '0');
+  params.set('coins', '0');
+  params.set('star', '0');
+  params.set('noStar', '0');
+  try {
+    var response = await window.fetch('https://www.boomlings.com/database/getGJLevels21.php', {
+      method:'POST',
+      headers:{'Accept':'text/plain,*/*','Content-Type':'application/x-www-form-urlencoded','User-Agent':' '},
+      body:params.toString(),
+      redirect:'manual'
+    });
+    if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+      return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
+    }
+    var body = await response.text();
+    if (body) __gdNgStoreSongInfoList(body);
+  } catch (_) {}
+  return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
+}
 
 async function __gdNgGetSongInfoLink(songId) {
   __gdNgPruneCache();
@@ -621,17 +717,26 @@ async function __gdNgResolveSong(songId, forceRefresh) {
     var songName = __gdNgSongNames.get(songId) || null;
 
     if (!known) {
-      /* Do not scrape /audio/listen/<id> through the shared WISP transport.
-         The exact song URL is exposed by the official Geometry Dash song API
-         (field 10) when available. If field 10 is absent but field 2 contains
-         the official song name, use the documented Newgrounds filename pattern
-         for IDs >= 469775 as a deterministic fallback. */
-      var info = await __gdNgGetSongInfoLink(songId);
-      if (info && typeof info === 'object') {
-        known = info.link || null;
-        songName = info.name || songName;
-      } else if (info) {
-        known = info;
+      var embedded = await __gdNgGetEmbeddedSongInfo(songId, !!forceRefresh);
+      if (embedded && typeof embedded === 'object') {
+        known = embedded.link || null;
+        songName = embedded.name || songName;
+      }
+    }
+    if (!known) {
+      /* Some older songs return -1 from getGJSongInfo. Treat that endpoint as
+         a secondary source and keep the embedded name for the filename fallback
+         if the request fails or the server has no metadata for this ID. */
+      try {
+        var info = await __gdNgGetSongInfoLink(songId);
+        if (info && typeof info === 'object') {
+          known = info.link || null;
+          songName = info.name || songName;
+        } else if (info) {
+          known = info;
+        }
+      } catch (infoError) {
+        console.warn('[gd-ng-resolver] song-info lookup failed for ' + songId + '; continuing with embedded metadata:', infoError);
       }
     }
 
