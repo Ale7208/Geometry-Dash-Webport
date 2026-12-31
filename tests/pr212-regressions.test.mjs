@@ -63,6 +63,28 @@ test('Hostless fetch preserves the effective Request body and headers', async ()
   assert.equal(sent.headers.get('x-original'), 'kept');
 });
 
+test('authenticated score fetch snapshots mutable URLSearchParams before session check', async () => {
+  const code = 'var nativeFetch=window.fetch.bind(window);\\n' +
+    between('function scoreUpdate(', '\\nfunction restoreNativeXhrProperties(');
+  let sent;
+  const context = evaluate(code, {
+    window: {
+      fetch: async request => { sent = request; return new Response('ok'); },
+      __gdProxyTarget: () => 'https://www.boomlings.com/database/updateGJUserScore22.php',
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  const body = new URLSearchParams({ accountID: '123', gjp2: 'session', stars: '1' });
+  const pending = context.window.fetch('https://www.boomlings.com/database/updateGJUserScore22.php', {
+    method: 'POST', body
+  });
+  body.set('stars', '2');
+  await pending;
+  assert.equal(sent.url, 'https://gd-odproxy.hostless.app/odproxy/www.boomlings.com/database/updateGJUserScore22.php');
+  assert.equal(await sent.text(), 'accountID=123&gjp2=session&stars=1');
+});
+
 test('XHR requests are rewritten directly to Hostless without retry state', () => {
   const code = 'function restoreNativeXhrProperties(xhr){}\n' +
     'function scoreUpdate(){return false;}\n' +
