@@ -130,7 +130,13 @@ test('legacy JSON imports remain supported below the compatibility cap', async (
       'CCLocalLevels.dat': toBase64(levels)
     }
   };
-  const file = new Blob([JSON.stringify(payload)]);
+  const blob = new Blob([JSON.stringify(payload)]);
+  context.LEGACY_READ_CHUNK_SIZE = 17;
+  const file = {
+    size: blob.size,
+    slice: blob.slice.bind(blob),
+    text() { throw new Error('legacy JSON import must not call File.text()'); }
+  };
   const result = await api.parseImport(file);
   assert.equal(result['CCGameManager.dat'].byteLength, manager.byteLength);
   assert.equal(result['CCLocalLevels.dat'].byteLength, levels.byteLength);
