@@ -1724,7 +1724,7 @@ ensureTimer();
       if (tag.indexOf('<!') === 0)
         throw new Error('Invalid Geometry Dash save file.');
 
-      var closing = /^<\\/\\s*([A-Za-z_][\\w:.-]*)\\s*>$/.exec(tag);
+      var closing = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag);
       if (closing) {
         var closingName = closing[1];
         if (tagStack[tagStack.length - 1] !== closingName)
@@ -1747,7 +1747,7 @@ ensureTimer();
         return;
       }
 
-      var opening = /^<([A-Za-z_][\\w:.-]*)(?:\\s+[^<>]*?)?\\s*(\\/?)>$/.exec(tag);
+      var opening = /^<([A-Za-z_][\w:.-]*)(?:\s+[^<>]*?)?\s*(\/?)>$/.exec(tag);
       if (!opening || rootClosed || captureKey)
         throw new Error('Invalid Geometry Dash save file.');
       var name = opening[1];
@@ -1832,8 +1832,8 @@ ensureTimer();
     }
     if (xmlBuffer.length || !rootSeen || !rootDictSeen || !rootClosed ||
         tagStack.length || captureKey ||
-        !/^\\uFEFF?\\s*(?:<\\?xml[^?]*\\?>\\s*)?<plist\\b[^>]*>\\s*<dict\\b[^>]*>/i.test(prefix) ||
-        !/<\\/dict>\\s*<\\/plist>\\s*$ /i.test(tail.replace(/\\s+$/, '')))
+        !/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<dict\b[^>]*>/i.test(prefix) ||
+        !/<\/dict>\s*<\/plist>\s*$/.test(tail))
       throw new Error('Invalid Geometry Dash save file.');
     if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
         (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
