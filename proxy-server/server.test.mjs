@@ -218,6 +218,7 @@ test("aborts an upstream request when the HTTP client disconnects", async () => 
     port: address.port,
     path: "/odproxy/www.boomlings.com/database/getGJLevels21.php",
   });
+  request.on("error", () => {});
   await started;
   request.destroy();
   await new Promise(resolve => setTimeout(resolve, 25));
