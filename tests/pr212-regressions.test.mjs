@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -43,7 +43,7 @@ test('Hostless is the only online transport and retired proxies are absent', () 
 });
 
 test('Hostless fetch preserves the effective Request body and headers', async () => {
-  const code = 'var nativeFetch=window.fetch.bind(window);\n' + between('function hostlessFetch(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
+  const code = 'var nativeFetch=window.fetch.bind(window);\n' + between('function scoreAbortReason(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
   let sent;
   const context = evaluate(code, {
     window: {
@@ -305,8 +305,209 @@ test('local-score XHR abort during readyState 2 stops synthetic success', () => 
   const timer = [...timers.values()][0];
   timer();
   assert.equal(xhr.readyState, 0);
-  assert.deepEqual(xhr.events.map(event => event.type), ['loadstart', 'readystatechange', 'abort', 'loadend']);
+  assert.deepEqual(xhr.events.map(event => event.type), ['loadstart', 'readystatechange', 'readystatechange', 'abort', 'loadend']);
   assert.equal(xhr.events.some(event => event.type === 'load'), false);
-  assert.equal(xhr.events.some(event => event.type === 'readystatechange' && event.readyState >= 3), false);
+  assert.equal(xhr.events.some(event => event.type === 'readystatechange' && event.readyState === 3), false);
+  assert.equal(xhr.events.filter(event => event.type === 'readystatechange').at(-1).readyState, 4);
   assert.equal(xhr.nativeAbortCalls, 1);
+});
+
+
+test('score session body inspection rejects promptly when its Request signal aborts', async () => {
+  const code = 'function scoreUpdate(){return true;}\n' + between('function scoreParams(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
+  const controller = new AbortController();
+  const reason = new DOMException('score body cancelled', 'AbortError');
+  const context = evaluate(code);
+
+  const request = new Request('https://www.boomlings.com/database/updateGJUserScore22.php', {
+    method: 'POST', body: 'stars=1', signal: controller.signal
+  });
+  const originalClone = Request.prototype.clone;
+  try {
+    Request.prototype.clone = function() { return { text: () => new Promise(() => {}) }; };
+    const pending = context.fetchMissingScoreSession(request);
+    controller.abort(reason);
+    await assert.rejects(pending, error => error === reason);
+  } finally {
+    Request.prototype.clone = originalClone;
+  }
+});
+
+test('Hostless Request body buffering rejects promptly when the effective signal aborts', async () => {
+  const code = 'var nativeFetch=window.fetch.bind(window);\n' + between('function scoreAbortReason(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
+  const controller = new AbortController();
+  const reason = new DOMException('request body cancelled', 'AbortError');
+  let sent = false;
+  const context = evaluate(code, {
+    window: {
+      fetch: async () => { sent = true; return new Response('ok'); },
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  const originalClone = Request.prototype.clone;
+  try {
+    Request.prototype.clone = function() { return { arrayBuffer: () => new Promise(() => {}) }; };
+    const request = new Request('https://www.boomlings.com/database/getGJLevels21.php', {
+      method: 'POST', body: 'level=1', signal: controller.signal
+    });
+    const pending = context.hostlessFetch(request, undefined, request.url);
+    controller.abort(reason);
+    await assert.rejects(pending, error => error === reason);
+  } finally {
+    Request.prototype.clone = originalClone;
+  }
+  assert.equal(sent, false);
+});
+
+test('Hostless Request reconstruction preserves explicit fetch priority', async () => {
+  class PriorityRequest extends Request {
+    constructor(input, init) {
+      super(input, init);
+      this.priority = init?.priority ?? input?.priority ?? 'auto';
+    }
+  }
+  let sent;
+  const code = 'var nativeFetch=window.fetch.bind(window);\n' + between('function scoreAbortReason(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
+  const context = evaluate(code, {
+    Request: PriorityRequest,
+    window: {
+      fetch: async request => { sent = request; return new Response('ok'); },
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  const request = new PriorityRequest('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'level=1', priority: 'high'
+  });
+  await context.hostlessFetch(request, undefined, request.url);
+  assert.equal(sent.priority, 'high');
+});
+
+test('local-score XHR abort at readyState 2 follows the native DONE, abort, loadend sequence', () => {
+  const localScore = between('function localScoreXhr(', '\nXMLHttpRequest.prototype.abort=function(){');
+  const abortWrapper = between('XMLHttpRequest.prototype.abort=function(){', '\nXMLHttpRequest.prototype.send=function(){');
+  const timers = new Map();
+  let nextTimer = 1;
+  class FakeXHR {
+    constructor() {
+      this.events = [];
+      this.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php';
+    }
+    dispatchEvent(event) {
+      this.events.push({ type: event.type, readyState: this.readyState, status: this.status });
+      if (event.type === 'readystatechange' && this.readyState === 2) this.abort();
+    }
+    abortNative() { this.nativeAbortCalls = (this.nativeAbortCalls || 0) + 1; }
+  }
+  FakeXHR.prototype.abort = FakeXHR.prototype.abortNative;
+  const context = evaluate('var nativeAbort=XMLHttpRequest.prototype.abort;\n' + localScore + '\n' + abortWrapper, {
+    XMLHttpRequest: FakeXHR,
+    setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  const xhr = new FakeXHR();
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  [...timers.values()][0]();
+  assert.deepEqual(xhr.events.map(event => [event.type, event.readyState, event.status]), [
+    ['loadstart', 1, 0],
+    ['readystatechange', 2, 200],
+    ['readystatechange', 4, 0],
+    ['abort', 4, 0],
+    ['loadend', 4, 0]
+  ]);
+  assert.equal(xhr.readyState, 0);
+  assert.equal(xhr.status, 0);
+  assert.equal(xhr.events.some(event => event.type === 'load'), false);
+  assert.equal(xhr.nativeAbortCalls, 1);
+});
+
+test('local-score XHR abort at readyState 4 resets state but preserves load and loadend', () => {
+  const localScore = between('function localScoreXhr(', '\nXMLHttpRequest.prototype.abort=function(){');
+  const abortWrapper = between('XMLHttpRequest.prototype.abort=function(){', '\nXMLHttpRequest.prototype.send=function(){');
+  const timers = new Map();
+  let nextTimer = 1;
+  class FakeXHR {
+    constructor() { this.events = []; this.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php'; }
+    dispatchEvent(event) {
+      this.events.push({ type: event.type, readyState: this.readyState, status: this.status });
+      if (event.type === 'readystatechange' && this.readyState === 4) this.abort();
+    }
+    abortNative() { this.nativeAbortCalls = (this.nativeAbortCalls || 0) + 1; }
+  }
+  FakeXHR.prototype.abort = FakeXHR.prototype.abortNative;
+  const context = evaluate('var nativeAbort=XMLHttpRequest.prototype.abort;\n' + localScore + '\n' + abortWrapper, {
+    XMLHttpRequest: FakeXHR,
+    setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  const xhr = new FakeXHR();
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  [...timers.values()][0]();
+  assert.deepEqual(xhr.events.map(event => event.type), ['loadstart', 'readystatechange', 'readystatechange', 'readystatechange', 'load', 'loadend']);
+  assert.equal(xhr.events[3].readyState, 4);
+  assert.equal(xhr.events.some(event => event.type === 'abort'), false);
+  assert.equal(xhr.events[4].readyState, 0);
+  assert.equal(xhr.readyState, 0);
+  assert.equal(xhr.nativeAbortCalls || 0, 0);
+});
+
+test('local-score XHR stale timer cannot complete a replacement open with the same URL', () => {
+  const localScore = between('function localScoreXhr(', '\nXMLHttpRequest.prototype.abort=function(){');
+  const openWrapper = between('XMLHttpRequest.prototype.open=function(method,url){', '\nfunction localScoreXhr(');
+  const timers = new Map();
+  let nextTimer = 1;
+  class FakeXHR {
+    open(method, url) { this.nativeOpen = [method, url]; }
+    dispatchEvent(event) { this.events.push({ type: event.type, readyState: this.readyState }); }
+  }
+  const context = evaluate('function restoreNativeXhrProperties(){}\nfunction scoreUpdate(){return true;}\nvar nativeOpen=XMLHttpRequest.prototype.open;\n' + openWrapper + '\n' + localScore, {
+    XMLHttpRequest: FakeXHR,
+    window: {
+      __gdProxyTarget: url => url,
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    },
+    setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  const xhr = new FakeXHR();
+  xhr.events = [];
+  xhr.open('POST', 'https://www.boomlings.com/database/updateGJUserScore22.php');
+  xhr.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php';
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  const stale = [...timers.values()][0];
+  xhr.open('POST', 'https://www.boomlings.com/database/updateGJUserScore22.php');
+  xhr.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php';
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  stale();
+  assert.equal(xhr.events.some(event => event.type === 'load'), false);
+});
+
+
+test('already-aborted Request signals prevent score and Hostless body reads', async () => {
+  const code = between('function scoreParams(', '\nwindow.__gdHostlessFetch=hostlessFetch;');
+  const context = evaluate('var nativeFetch=window.fetch.bind(window);\n' + code, {
+    window: {
+      fetch: async () => { throw new Error('native fetch must not run'); },
+      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  const reason = new DOMException('already cancelled', 'AbortError');
+  const controller = new AbortController();
+  controller.abort(reason);
+  const originalClone = Request.prototype.clone;
+  let cloneCalls = 0;
+  try {
+    Request.prototype.clone = function() { cloneCalls++; return { text: async () => 'stars=1', arrayBuffer: async () => new ArrayBuffer(0) }; };
+    const scoreRequest = new Request('https://www.boomlings.com/database/updateGJUserScore22.php', {
+      method: 'POST', body: 'stars=1', signal: controller.signal
+    });
+    await assert.rejects(context.fetchMissingScoreSession(scoreRequest), error => error === reason);
+    await assert.rejects(context.hostlessFetch(scoreRequest, undefined, scoreRequest.url), error => error === reason);
+  } finally {
+    Request.prototype.clone = originalClone;
+  }
+  assert.equal(cloneCalls, 0);
 });
