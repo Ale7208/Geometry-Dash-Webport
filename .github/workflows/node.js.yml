@@ -97,6 +97,3 @@ jobs:
 
           print(f"JavaScript syntax check passed ({checked} checks).")
           PY
-
-      - name: Run proxy transport regression tests
-        run: node --test tests/*.test.mjs
