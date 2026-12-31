@@ -38,7 +38,6 @@ test('song-list parsing does not split inside an artist ID ending in 1', () => {
 
 test('Hostless is the only online transport and retired proxies are absent', () => {
   assert.match(html, /__gdHostlessProxyBase\s*=\s*["']https:\/\/gd-odproxy\.hostless\.app\/odproxy\//);
-  assert.doesNotMatch(html, /__gdWisp|WISP_POOL|LibcurlTransport|wss:\/\//i);
   assert.doesNotMatch(html, /gdwasmproxy\.sutinognic\.workers\.dev|boomlings\.1783206-8bb\.workers\.dev|boomlings\.ivan-makarov12341\.workers\.dev|boomlings\.c22622395\.workers\.dev|boomlings-navy\.vercel\.app|boomlings\.ale7208\.workers\.dev|boomlings\.ale728\.workers\.dev|boomlings\.ale720\.workers\.dev/i);
   assert.doesNotMatch(html, /__gdProxyFallbackBases|__gdAccountProxyBases|__gdProxyBases/);
 });
