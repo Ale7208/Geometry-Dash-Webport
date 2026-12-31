@@ -1610,28 +1610,58 @@ ensureTimer();
     catch (error) { throw new Error('Invalid Base64.'); }
     var bytes = new Uint8Array(binary.length);
     for (var i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
-    if (encodeBase64(bytes) !== value) throw new Error('Invalid Base64.');
     return bytes;
   }
-  function validateSaveData(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.length < 16)
+  async function validateSaveData(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 16 ||
+        typeof DecompressionStream !== 'function')
       throw new Error('Invalid Geometry Dash save file.');
-    var encoded = '';
-    for (var i = 0; i < 16; ++i) {
-      var character = bytes[i] ^ 0x0b;
-      if (character > 0x7f)
-        throw new Error('Invalid Geometry Dash save file.');
-      encoded += String.fromCharCode(character);
+    var encodedParts = [];
+    for (var offset = 0; offset < bytes.length; offset += 0x8000) {
+      var part = bytes.subarray(offset, offset + 0x8000);
+      var encodedPart = '';
+      for (var i = 0; i < part.length; ++i) {
+        var character = part[i] ^ 0x0b;
+        if (character > 0x7f)
+          throw new Error('Invalid Geometry Dash save file.');
+        encodedPart += String.fromCharCode(character);
+      }
+      encodedParts.push(encodedPart);
     }
-    encoded = encoded.replace(/-/g, '+').replace(/_/g, '/');
-    if (!/^[A-Za-z0-9+/]{16}$/.test(encoded))
+    var encoded = encodedParts.join('').replace(/-/g, '+').replace(/_/g, '/');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1)
       throw new Error('Invalid Geometry Dash save file.');
-    var header;
-    try { header = atob(encoded.slice(0, 4)); }
+    encoded += '='.repeat((4 - encoded.length % 4) % 4);
+    var binary;
+    try { binary = atob(encoded); }
     catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
-    if (header.charCodeAt(0) !== 0x1f ||
-        header.charCodeAt(1) !== 0x8b ||
-        header.charCodeAt(2) !== 0x08)
+    var compressed = new Uint8Array(binary.length);
+    for (var j = 0; j < binary.length; ++j)
+      compressed[j] = binary.charCodeAt(j);
+    if (compressed.length < 18 || compressed[0] !== 0x1f ||
+        compressed[1] !== 0x8b || compressed[2] !== 0x08)
+      throw new Error('Invalid Geometry Dash save file.');
+    var reader = new Blob([compressed]).stream()
+      .pipeThrough(new DecompressionStream('gzip')).getReader();
+    var prefix = '';
+    var decoder = new TextDecoder();
+    try {
+      while (true) {
+        var result = await reader.read();
+        if (result.done) break;
+        if (prefix.length < 4096) {
+          prefix += decoder.decode(
+            result.value.subarray(0, 4096 - prefix.length), { stream: true }
+          );
+        }
+      }
+      prefix += decoder.decode();
+    } catch (error) {
+      throw new Error('Invalid Geometry Dash save file.');
+    } finally {
+      reader.releaseLock();
+    }
+    if (!/<plist\\b/i.test(prefix) || !/<dict\\b/i.test(prefix))
       throw new Error('Invalid Geometry Dash save file.');
   }
   var MAX_IMPORT_SIZE = 1024 * 1024 * 1024;
@@ -1678,7 +1708,7 @@ ensureTimer();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
-  function parseImport(text) {
+  async function parseImport(text) {
     var data;
     try { data = JSON.parse(text); }
     catch (error) { throw new Error('Invalid JSON file.'); }
@@ -1691,10 +1721,11 @@ ensureTimer();
         names.some(function (name) { return fileNames.indexOf(name) < 0; }))
       throw new Error('Invalid save files.');
     var decoded = {};
-    names.forEach(function (name) {
+    for (var i = 0; i < names.length; ++i) {
+      var name = names[i];
       decoded[name] = decodeBase64(data.files[name]);
-      validateSaveData(decoded[name]);
-    });
+      await validateSaveData(decoded[name]);
+    }
     return decoded;
   }
   async function pauseSaves() {
@@ -1742,7 +1773,7 @@ ensureTimer();
       return;
     }
     var decoded;
-    try { decoded = parseImport(await file.text()); }
+    try { decoded = await parseImport(await file.text()); }
     catch (error) {
       var validationErrors = [
         'Unsupported save format.', 'Invalid save files.',
