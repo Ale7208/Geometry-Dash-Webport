@@ -253,3 +253,130 @@ test('song response validation rejects application/*+json media types', () => {
   });
   assert.equal(context.__gdNgLooksLikeSongResponse(response), false);
 });
+
+
+test('synchronous XHR does not queue an asynchronous WISP retry after send returns', () => {
+  const code = between('function retryProxyXhr(', '\\nvar nativeAbortForProxy');
+  const callbacks = [];
+  const context = evaluate(code, {
+    window: { __gdWispEligible: () => true },
+    nextProxy: () => -1,
+    proxyXhrShouldRetry: () => true,
+    proxyXhrCloudflare: () => false,
+    secret: () => false,
+    coolDown: () => {},
+    setTimeout: callback => { callbacks.push(callback); return callbacks.length; }
+  });
+  const xhr = {
+    __gdProxyState: {
+      target: 'https://www.boomlings.com/database/getGJLevels21.php',
+      index: 0,
+      openArgs: ['POST', 'https://gd-webport.pages.dev/__proxy?url=x', false],
+      headers: [],
+      body: 'public=1',
+      inFlight: true,
+      suppressLoadEnd: false
+    },
+    status: 503,
+    readyState: 4
+  };
+  assert.equal(context.retryProxyXhr(xhr, { type: 'load', stopImmediatePropagation() {} }), false);
+  assert.equal(callbacks.length, 0);
+});
+
+test('local-score abort completes native cleanup before handlers can start a replacement XHR', () => {
+  const localScore = between('function localScoreXhr(', '\\nfunction accountResponseValue');
+  const abortWrapper = between('var nativeAbortForProxy=XMLHttpRequest.prototype.abort;', '\\nXMLHttpRequest.prototype.send=');
+  const timers = new Map();
+  let nextTimer = 1;
+  class FakeXHR {
+    constructor() {
+      this.events = [];
+      this.order = [];
+      this.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php';
+    }
+    dispatchEvent(event) {
+      this.events.push(event.type);
+      this.order.push(event.type);
+      if (event.type === 'abort' && this.onAbort) this.onAbort();
+    }
+    abortNative() {
+      this.nativeAbortCalls = (this.nativeAbortCalls || 0) + 1;
+      this.order.push('native-abort');
+    }
+  }
+  FakeXHR.prototype.abort = FakeXHR.prototype.abortNative;
+  const context = evaluate(localScore + '\\n' + abortWrapper, {
+    XMLHttpRequest: FakeXHR,
+    setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  const xhr = new FakeXHR();
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  xhr.onAbort = () => { xhr.__gdProxyState = { id: 'replacement', inFlight: true }; };
+  xhr.abort();
+  assert.deepEqual(xhr.order.slice(0, 2), ['native-abort', 'abort']);
+  assert.deepEqual(xhr.__gdProxyState, { id: 'replacement', inFlight: true });
+  assert.equal(xhr.readyState, 0);
+  assert.equal(xhr.events.filter(type => type === 'abort').length, 1);
+  assert.equal(xhr.events.filter(type => type === 'loadend').length, 1);
+  assert.equal(xhr.events.includes('load'), false);
+  assert.equal(xhr.nativeAbortCalls, 1);
+  assert.equal(timers.size, 0);
+});
+
+test('an aborted Request input without init does not start WISP fallback', async () => {
+  const code = 'var __gdNgNativeFetch = window.__gdNativeFetch || window.fetch;\\n' +
+    between('var __gdNgOriginalBeforeSongCapture = function(', '\\n};\\nvar __gdNgWispWithSongCapture') +
+    '\\n};\\nwindow.__gdNgOriginalBeforeSongCapture = __gdNgOriginalBeforeSongCapture;';
+  let wispCalls = 0;
+  const nativeFetch = request => new Promise((resolve, reject) => {
+    request.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+  });
+  const context = evaluate(code, {
+    document: { baseURI: 'https://example.test/' },
+    window: {
+      __gdNativeFetch: nativeFetch,
+      __gdProxyTarget: () => null,
+      __gdShouldWispFallback: async () => false,
+      __gdHasSecretRequest: async () => false,
+      __gdIsAccountRequest: () => false,
+      __gdWispEligible: () => true,
+      __gdWispFetch: async () => { wispCalls++; return new Response('wisp'); }
+    }
+  });
+  const controller = new AbortController();
+  const request = new Request('https://www.boomlings.com/database/getGJLevels21.php', {
+    method: 'POST', body: 'type=2', signal: controller.signal
+  });
+  const pending = context.window.__gdNgOriginalBeforeSongCapture(request, undefined, request.url);
+  controller.abort();
+  await assert.rejects(pending, error => error && error.name === 'AbortError');
+  assert.equal(wispCalls, 0);
+});
+
+test('WISP doFetch inherits the signal from a Request when init.signal is absent', async () => {
+  const code = between('async function doFetch(', '\\nvar nativeOpen=');
+  let seenSignal;
+  const context = evaluate(code, {
+    document: { baseURI: 'https://example.test/' },
+    WISP_POOL: ['wss://wisp.example/'],
+    bodyOf: async () => undefined,
+    headerObj: () => ({}),
+    getClient: async () => ({
+      client: { session: { fetch: async (_url, options) => {
+        seenSignal = options.signal;
+        return new Response('ok');
+      } } },
+      index: 0,
+      url: 'wss://wisp.example/'
+    }),
+    timeout: promise => promise,
+    rawPairs: () => [],
+    respHeaders: () => new Headers(),
+    markBad: () => {}
+  });
+  const request = new Request('https://www.boomlings.com/database/getGJLevels21.php');
+  await context.doFetch(request, undefined, request.url);
+  assert.equal(seenSignal, request.signal);
+});
