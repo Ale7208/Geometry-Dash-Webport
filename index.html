@@ -493,8 +493,8 @@ function __gdNgLooksLikeSongResponse(response) {
 
 function __gdNgProxyMp3Url(mp3Url) {
   /* Keep the canonical URL returned by Geometry Dash unchanged.
-     The ngfiles-proxy.b-cdn.net rewrite is not a verified Newgrounds endpoint
-     and can return the hotlink-denial audio instead of the requested track. */
+     PR #174's tested resolver used the official CDN host; this alternate
+     hostname has no verified evidence in this repository. */
   return String(mp3Url || '');
 }
 
