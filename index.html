@@ -533,16 +533,22 @@ window.__gdNgFetchWithSongCapture = __gdNgWispWithSongCapture;
   XMLHttpRequest.prototype.send = function(){
     var xhr = this;
     try {
-      var state = xhr.__gdWispXhrState || xhr.__gdProxyState;
-      var target = String((state && (state.url || state.target)) || xhr.responseURL || '');
-      if (/\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(target) && !xhr.__gdNgSongInfoCaptureAttached) {
+      if (!xhr.__gdNgSongInfoCaptureAttached) {
         xhr.__gdNgSongInfoCaptureAttached = true;
         xhr.addEventListener('load', function(){
           try {
+            var state = xhr.__gdWispXhrState || xhr.__gdProxyState || xhr.__gdAccountState;
+            var target = String((state && (state.url || state.target)) || xhr.responseURL || '');
+            var isSongList = /\/database\/getGJLevels21\.php(?:[?#]|$)/i.test(target);
+            var isSongInfo = /\/database\/getGJSongInfo\.php(?:[?#]|$)/i.test(target);
+            if (!isSongList && !isSongInfo) return;
             var body = '';
             if (xhr.responseType === '' || xhr.responseType === 'text') body = xhr.responseText || '';
             else if (xhr.responseType === 'arraybuffer' && xhr.response) body = new TextDecoder().decode(xhr.response);
-            if (body) __gdNgStoreSongInfo(body);
+            if (body) {
+              if (isSongList) __gdNgStoreSongInfoList(body);
+              else __gdNgStoreSongInfo(body);
+            }
           } catch (_) {}
         }, true);
       }
