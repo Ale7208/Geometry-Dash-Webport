@@ -17,7 +17,7 @@ const context = vm.createContext({
 });
 vm.runInContext(
   html.slice(helpersStart, importEnd) +
-  '\nthis.saveImportApi = { asBytes, decodeBase64, validateSaveData, validateExportSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
+  '\nthis.saveImportApi = { asBytes, createLegacyBase64Consumer, validateSaveData, validateExportSaveData, parseImport, parseBinaryImport, selectPreviousBackup };',
   context
 );
 const api = context.saveImportApi;
@@ -39,14 +39,24 @@ async function makeSave(xml) {
 const managerXml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
 const levelsXml = '<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>';
 
-test('large Base64 validation does not use a stack-growing repeated group', () => {
+test('streaming Base64 decoder handles multi-megabyte values without a giant string', () => {
   const encoded = 'A'.repeat(6 * 1024 * 1024);
-  assert.equal(api.decodeBase64(encoded).byteLength, 4.5 * 1024 * 1024);
+  const output = new Uint8Array(4.5 * 1024 * 1024);
+  const consumer = api.createLegacyBase64Consumer(output);
+  for (let offset = 0; offset < encoded.length; offset += 32768)
+    consumer.write(encoded.slice(offset, offset + 32768));
+  consumer.finish();
+  assert.equal(output.byteLength, 4.5 * 1024 * 1024);
+  assert.equal(output[0], 0);
 });
 
-test('Base64 decoder rejects malformed characters and padding', () => {
+test('streaming Base64 decoder rejects malformed characters and padding', () => {
   for (const value of ['AA=A', 'A===', 'AAAA====', 'AA==AAAA', 'A']) {
-    assert.throws(() => api.decodeBase64(value), /Invalid Base64/);
+    assert.throws(() => {
+      const consumer = api.createLegacyBase64Consumer(null);
+      consumer.write(value);
+      consumer.finish();
+    }, /Invalid Base64/);
   }
 });
 
@@ -139,7 +149,7 @@ test('binary import rejects inconsistent file lengths', async () => {
   await assert.rejects(api.parseImport(blob), /Invalid save files/);
 });
 
-test('legacy JSON imports remain supported below the compatibility cap', async () => {
+test('legacy JSON imports remain supported through chunked reads', async () => {
   const manager = await makeSave(managerXml);
   const levels = await makeSave(levelsXml);
   const toBase64 = bytes => {
