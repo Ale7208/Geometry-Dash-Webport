@@ -30,7 +30,7 @@ async function makeSave(xml) {
   const compressed = new Uint8Array(await new Response(stream.readable).arrayBuffer());
   let binary = '';
   for (const byte of compressed) binary += String.fromCharCode(byte);
-  const base64 = btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  const base64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const encrypted = new Uint8Array(base64.length);
   for (let i = 0; i < base64.length; i++) encrypted[i] = base64.charCodeAt(i) ^ 0x0b;
   return encrypted;
@@ -62,6 +62,21 @@ test('stream validator rejects truncated plist data and mismatched save types', 
   const truncated = await makeSave('<plist><dict>');
   await assert.rejects(api.validateSaveData(truncated, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   await assert.rejects(api.validateSaveData(manager, 'CCLocalLevels.dat'), /Invalid Geometry Dash save file/);
+});
+test('stream validator rejects malformed nested XML and marker text outside keys', async () => {
+  const malformed = await makeSave('<plist><dict><key>playerUDID</key><string>broken</dict></plist>');
+  const markerInValue = await makeSave('<plist><dict><key>other</key><string>playerUDID</string></dict></plist>');
+  await assert.rejects(api.validateSaveData(malformed, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(markerInValue, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator stops when decompressed output exceeds its configured ceiling', async () => {
+  context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
+  const oversized = await makeSave(
+    '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
+    '</string></dict></plist>'
+  );
+  await assert.rejects(api.validateSaveData(oversized, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
 
 test('binary import reads slices and never calls File.text()', async () => {
