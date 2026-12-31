@@ -460,7 +460,7 @@ function __gdNgStoreSongInfo(text) {
    Newgrounds IDs may return -1 from getGJSongInfo, so retain field 2 (name)
    and field 10 (official MP3 URL) from the embedded records as a fallback. */
 function __gdNgCommitSongRecord(record) {
-  if (!record || !/^\\d{1,12}$/.test(record.id)) return;
+  if (!record || !/^\d{1,12}$/.test(record.id)) return;
   if (record.name) __gdNgSongNames.set(record.id, record.name);
   var link = record.link ? __gdNgCleanMp3Url(record.link) : null;
   if (link) {
@@ -484,7 +484,7 @@ function __gdNgStoreSongInfoList(text) {
   if (hashParts.length >= 3 && hashParts[2]) source = hashParts[2];
   var chunks = source.indexOf('~:~') >= 0
     ? source.split('~:~')
-    : source.split(/(?=1~\\|~\\d{1,12}(?:~|$))/g);
+    : source.split(/(?=1~\|~\d{1,12}(?:~|$))/g);
   var stored = 0;
   for (var c = 0; c < chunks.length && stored < 64; c++) {
     var fields = chunks[c].split('~|~');
@@ -492,7 +492,7 @@ function __gdNgStoreSongInfoList(text) {
     for (var i = 0; i + 1 < fields.length; i += 2) {
       var key = String(fields[i] || '').trim();
       var value = String(fields[i + 1] || '').trim();
-      if (key === '1' && /^\\d{1,12}$/.test(value)) {
+      if (key === '1' && /^\d{1,12}$/.test(value)) {
         if (record) { __gdNgCommitSongRecord(record); stored++; }
         record = {id:value, name:'', link:''};
       } else if (record && key === '2') {
