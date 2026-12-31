@@ -1602,8 +1602,9 @@ ensureTimer();
     return btoa(binary);
   }
   function decodeBase64(value) {
-    if (typeof value !== 'string' ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))
+    if (typeof value !== 'string' || value.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(value) ||
+        (value.indexOf('=') >= 0 && value.indexOf('=') < value.length - 2))
       throw new Error('Invalid Base64.');
     var binary;
     try { binary = atob(value); }
@@ -1615,50 +1616,107 @@ ensureTimer();
   async function validateSaveData(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 16)
       throw new Error('Invalid Geometry Dash save file.');
-    if (typeof DecompressionStream !== 'function')
-      throw new Error('Save validation is not supported by this browser.');
-    var encoded = '';
-    for (var offset = 0; offset < bytes.length; offset += 0x8000)
-      encoded += String.fromCharCode.apply(null,
-        bytes.subarray(offset, offset + 0x8000).map(function (value) {
-          return value ^ 0x0b;
-        }));
-    encoded = encoded.replace(/-/g, '+').replace(/_/g, '/');
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1)
+    if (typeof DecompressionStream !== 'function' ||
+        typeof ReadableStream !== 'function' || typeof TransformStream !== 'function')
+      throw new Error('Save validation is not supported by this browser.',
+        'Legacy JSON imports are limited to 64 MB. Export a new save file first.');
+
+    var source = new ReadableStream({
+      start: function (controller) {
+        for (var offset = 0; offset < bytes.length; offset += 0x8000)
+          controller.enqueue(bytes.subarray(offset, offset + 0x8000));
+        controller.close();
+      }
+    });
+    var base64Decoder = new TransformStream({
+      start: function () {
+        this.pending = '';
+        this.finished = false;
+      },
+      transform: function (chunk, controller) {
+        if (this.finished && chunk.length)
+          throw new Error('Invalid Geometry Dash save file.');
+        var encoded = this.pending;
+        for (var i = 0; i < chunk.length; ++i) {
+          var value = chunk[i] ^ 0x0b;
+          if (value === 45) value = 43;
+          else if (value === 95) value = 47;
+          encoded += String.fromCharCode(value);
+        }
+        var completeLength = encoded.length - encoded.length % 4;
+        if (!completeLength) {
+          this.pending = encoded;
+          return;
+        }
+        var complete = encoded.slice(0, completeLength);
+        this.pending = encoded.slice(completeLength);
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(complete))
+          throw new Error('Invalid Geometry Dash save file.');
+        if (complete.indexOf('=') >= 0) {
+          if (this.pending.length)
+            throw new Error('Invalid Geometry Dash save file.');
+          this.finished = true;
+        }
+        var binary;
+        try { binary = atob(complete); }
+        catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
+        var output = new Uint8Array(binary.length);
+        for (var j = 0; j < binary.length; ++j)
+          output[j] = binary.charCodeAt(j);
+        controller.enqueue(output);
+      },
+      flush: function (controller) {
+        if (!this.pending.length) return;
+        if (this.finished || this.pending.length === 1)
+          throw new Error('Invalid Geometry Dash save file.');
+        var finalChunk = this.pending +
+          '='.repeat((4 - this.pending.length % 4) % 4);
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(finalChunk))
+          throw new Error('Invalid Geometry Dash save file.');
+        var binary;
+        try { binary = atob(finalChunk); }
+        catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
+        var output = new Uint8Array(binary.length);
+        for (var k = 0; k < binary.length; ++k)
+          output[k] = binary.charCodeAt(k);
+        controller.enqueue(output);
+      }
+    });
+
+    var reader;
+    try {
+      reader = source.pipeThrough(base64Decoder)
+        .pipeThrough(new DecompressionStream('gzip')).getReader();
+    } catch (error) {
       throw new Error('Invalid Geometry Dash save file.');
-    encoded += '='.repeat((4 - encoded.length % 4) % 4);
-    var binary;
-    try { binary = atob(encoded); }
-    catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
-    var compressed = new Uint8Array(binary.length);
-    for (var j = 0; j < binary.length; ++j)
-      compressed[j] = binary.charCodeAt(j);
-    if (compressed.length < 18 || compressed[0] !== 0x1f ||
-        compressed[1] !== 0x8b || compressed[2] !== 0x08)
-      throw new Error('Invalid Geometry Dash save file.');
-    var reader = new Blob([compressed]).stream()
-      .pipeThrough(new DecompressionStream('gzip')).getReader();
-    var prefix = '';
+    }
     var decoder = new TextDecoder();
+    var prefix = '';
+    var tail = '';
     try {
       while (true) {
         var result = await reader.read();
         if (result.done) break;
-        if (prefix.length < 4096)
-          prefix += decoder.decode(
-            result.value.subarray(0, 4096 - prefix.length), { stream: true }
-          );
+        var text = decoder.decode(result.value, { stream: true });
+        if (prefix.length < 1024) prefix += text.slice(0, 1024 - prefix.length);
+        tail = (tail + text).slice(-128);
       }
-      prefix += decoder.decode();
+      var finalText = decoder.decode();
+      if (prefix.length < 1024) prefix += finalText.slice(0, 1024 - prefix.length);
+      tail = (tail + finalText).slice(-128);
     } catch (error) {
       throw new Error('Invalid Geometry Dash save file.');
     } finally {
       reader.releaseLock();
     }
-    if (!/<plist\b/i.test(prefix) || !/<dict\b/i.test(prefix))
+    if (!/^\\uFEFF?\\s*(?:<\\?xml[^?]*\\?>\\s*)?<plist\\b[^>]*>\\s*<dict\\b[^>]*>/i.test(prefix) ||
+        !/<\\/dict>\\s*<\\/plist>\\s*$/i.test(tail))
       throw new Error('Invalid Geometry Dash save file.');
   }
-  var MAX_IMPORT_SIZE = 1024 * 1024 * 1024;
+  var MAX_IMPORT_SIZE = 512 * 1024 * 1024;
+  var MAX_LEGACY_IMPORT_SIZE = 64 * 1024 * 1024;
+  var BINARY_SAVE_HEADER_SIZE = 16;
+  var BINARY_SAVE_MAGIC = 'GDWP';
   var saveKeys = {
     'CCGameManager.dat': 'AppData/CCGameManager.dat',
     'CCLocalLevels.dat': 'AppData/CCLocalLevels.dat'
@@ -1677,34 +1735,42 @@ ensureTimer();
     var records = await readRecords('gdwasm_saves', names.map(function (name) {
       return saveKeys[name];
     }));
-    var files = {};
-    names.forEach(function (name) {
-      files[name] = encodeBase64(fileBytesFrom(records[saveKeys[name]]));
-    });
-    var payload = {
-      app: 'GeometryDashWebport',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      files: files
-    };
+    var gameManager = fileBytesFrom(records[saveKeys['CCGameManager.dat']]);
+    var localLevels = fileBytesFrom(records[saveKeys['CCLocalLevels.dat']]);
+    var totalSize = BINARY_SAVE_HEADER_SIZE + gameManager.byteLength + localLevels.byteLength;
+    if (totalSize > MAX_IMPORT_SIZE)
+      throw new Error('The exported save exceeds the 512 MB import limit.');
+
+    var header = new ArrayBuffer(BINARY_SAVE_HEADER_SIZE);
+    var headerBytes = new Uint8Array(header);
+    for (var i = 0; i < BINARY_SAVE_MAGIC.length; ++i)
+      headerBytes[i] = BINARY_SAVE_MAGIC.charCodeAt(i);
+    var view = new DataView(header);
+    view.setUint32(4, 2, true);
+    view.setUint32(8, gameManager.byteLength, true);
+    view.setUint32(12, localLevels.byteLength, true);
+
     var date = new Date();
     var datePart = date.getFullYear() + '-' +
       String(date.getMonth() + 1).padStart(2, '0') + '-' +
       String(date.getDate()).padStart(2, '0');
-    var url = URL.createObjectURL(new Blob([JSON.stringify(payload)], {
-      type: 'application/json'
-    }));
+    var blob = new Blob([header, gameManager, localLevels], {
+      type: 'application/octet-stream'
+    });
+    var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = 'geometry_dash_save_' + datePart + '.json';
+    link.download = 'geometry_dash_save_' + datePart + '.gdsave';
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
-  async function parseImport(text) {
+  async function parseLegacyImport(file) {
+    if (file.size > MAX_LEGACY_IMPORT_SIZE)
+      throw new Error('Legacy JSON imports are limited to 64 MB. Export a new save file first.');
     var data;
-    try { data = JSON.parse(text); }
+    try { data = JSON.parse(await file.text()); }
     catch (error) { throw new Error('Invalid JSON file.'); }
     var names = Object.keys(saveKeys);
     if (!data || data.app !== 'GeometryDashWebport' || data.version !== 1 ||
@@ -1721,6 +1787,41 @@ ensureTimer();
       await validateSaveData(decoded[name]);
     }
     return decoded;
+  }
+  async function parseBinaryImport(file) {
+    if (file.size < BINARY_SAVE_HEADER_SIZE)
+      throw new Error('Invalid save files.');
+    var header = new Uint8Array(await file.slice(0, BINARY_SAVE_HEADER_SIZE).arrayBuffer());
+    for (var i = 0; i < BINARY_SAVE_MAGIC.length; ++i) {
+      if (header[i] !== BINARY_SAVE_MAGIC.charCodeAt(i))
+        throw new Error('Unsupported save format.');
+    }
+    var view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+    if (view.getUint32(4, true) !== 2)
+      throw new Error('Unsupported save format.');
+    var lengths = [view.getUint32(8, true), view.getUint32(12, true)];
+    if (!lengths[0] || !lengths[1] ||
+        BINARY_SAVE_HEADER_SIZE + lengths[0] + lengths[1] !== file.size)
+      throw new Error('Invalid save files.');
+
+    var names = Object.keys(saveKeys);
+    var decoded = {};
+    var offset = BINARY_SAVE_HEADER_SIZE;
+    for (var j = 0; j < names.length; ++j) {
+      var bytes = new Uint8Array(await file.slice(offset, offset + lengths[j]).arrayBuffer());
+      await validateSaveData(bytes);
+      decoded[names[j]] = bytes;
+      offset += lengths[j];
+    }
+    return decoded;
+  }
+  async function parseImport(file) {
+    var prefix = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    if (prefix.length === 4 &&
+        prefix[0] === 71 && prefix[1] === 68 &&
+        prefix[2] === 87 && prefix[3] === 80)
+      return parseBinaryImport(file);
+    return parseLegacyImport(file);
   }
   async function pauseSaves() {
     window.__gdProgressMutation = true;
@@ -1763,11 +1864,11 @@ ensureTimer();
       return;
     }
     if (file.size > MAX_IMPORT_SIZE) {
-      setStatus('Import file exceeds the 1 GB limit.', true);
+      setStatus('Import file exceeds the 512 MB limit.', true);
       return;
     }
     var decoded;
-    try { decoded = await parseImport(await file.text()); }
+    try { decoded = await parseImport(file); }
     catch (error) {
       var validationErrors = [
         'Unsupported save format.', 'Invalid save files.',
@@ -1792,18 +1893,24 @@ ensureTimer();
       var newBackups = {};
       Object.keys(saveKeys).forEach(function (name) {
         var bytes = decoded[name];
-        newSaves[saveKeys[name]] = bytes.slice().buffer;
+        newSaves[saveKeys[name]] = bytes.buffer;
         newBackups['cur:' + name] = {
-          bytes: bytes.slice().buffer,
+          bytes: bytes.buffer,
           ts: Date.now()
         };
-        var previousBackup = oldBackups['cur:' + name] ||
-          oldBackups['prev:' + name];
-        if (!previousBackup && oldSaves[saveKeys[name]] != null) {
+        var liveSave = oldSaves[saveKeys[name]];
+        var previousBackup = null;
+        if (liveSave != null && asBytes(liveSave).byteLength > 0) {
+          var liveBytes = asBytes(liveSave);
           previousBackup = {
-            bytes: asBytes(oldSaves[saveKeys[name]]).slice().buffer,
+            bytes: liveBytes.byteOffset === 0 &&
+              liveBytes.byteLength === liveBytes.buffer.byteLength
+              ? liveBytes.buffer : liveBytes.slice().buffer,
             ts: Date.now()
           };
+        } else {
+          previousBackup = oldBackups['cur:' + name] ||
+            oldBackups['prev:' + name] || null;
         }
         newBackups['prev:' + name] = previousBackup;
       });
@@ -1906,7 +2013,7 @@ ensureTimer();
       '<button type="button" data-action="resolution" data-resolution="high">Resolution: High</button>' +
       '</div><div id="gdMenuHint">Tab or Esc to close</div>' +
       '<div id="gdMenuStatus" role="status" aria-live="polite"></div>' +
-      '<input id="gdMenuFile" type="file" accept="application/json,.json">';
+      '<input id="gdMenuFile" type="file" accept=".json,.gdsave,application/json,application/octet-stream">';
     menu.querySelectorAll('button[data-resolution]').forEach(function (button) {
       var selected = button.getAttribute('data-resolution') === activeResolution;
       button.setAttribute('data-current', selected ? 'true' : 'false');
