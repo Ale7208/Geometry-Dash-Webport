@@ -511,3 +511,30 @@ test('already-aborted Request signals prevent score and Hostless body reads', as
   }
   assert.equal(cloneCalls, 0);
 });
+
+
+test('local-score XHR abort after completion keeps DONE and emits no cancellation events', () => {
+  const localScore = between('function localScoreXhr(', '\nXMLHttpRequest.prototype.abort=function(){');
+  const abortWrapper = between('XMLHttpRequest.prototype.abort=function(){', '\nXMLHttpRequest.prototype.send=function(){');
+  const timers = new Map();
+  let nextTimer = 1;
+  class FakeXHR {
+    constructor() { this.events = []; this.__gdProxyScoreTarget = 'https://www.boomlings.com/database/updateGJUserScore22.php'; }
+    dispatchEvent(event) { this.events.push(event.type); }
+    abortNative() { this.nativeAbortCalls = (this.nativeAbortCalls || 0) + 1; }
+  }
+  FakeXHR.prototype.abort = FakeXHR.prototype.abortNative;
+  const context = evaluate('var nativeAbort=XMLHttpRequest.prototype.abort;\n' + localScore + '\n' + abortWrapper, {
+    XMLHttpRequest: FakeXHR,
+    setTimeout: callback => { const id = nextTimer++; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  const xhr = new FakeXHR();
+  context.localScoreXhr(xhr, xhr.__gdProxyScoreTarget);
+  [...timers.values()][0]();
+  const completedEvents = [...xhr.events];
+  xhr.abort();
+  assert.equal(xhr.readyState, 4);
+  assert.deepEqual(xhr.events, completedEvents);
+  assert.equal(xhr.nativeAbortCalls, 1);
+});
