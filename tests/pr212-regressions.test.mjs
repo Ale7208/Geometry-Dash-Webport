@@ -444,6 +444,17 @@ test('Newgrounds accepts valid partial audio responses for Range requests only',
     headers: { 'content-type': 'audio/mpeg', 'content-range': 'items 0-99/1000' }
   });
   assert.equal(context.__gdNgLooksLikeSongResponse(malformed, true), false);
+
+  const multipart = new Response('multipart audio ranges', {
+    status: 206,
+    headers: { 'content-type': 'multipart/byteranges; boundary=gd-range-boundary' }
+  });
+  assert.equal(context.__gdNgLooksLikeSongResponse(multipart, true), true);
+  const invalidMultipart = new Response('multipart audio ranges', {
+    status: 206,
+    headers: { 'content-type': 'multipart/byteranges' }
+  });
+  assert.equal(context.__gdNgLooksLikeSongResponse(invalidMultipart, true), false);
 });
 
 test('Newgrounds MP3 routing uses the production proxy URL builder', () => {
@@ -522,11 +533,20 @@ test('Hostless fetch forwards init priority without adding a property to Request
       __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
     }
   });
-  await context.window.fetch('https://www.boomlings.com/database/updateGJUserScore22.php', {
-    method: 'POST',
-    body: 'accountID=1&gjp2=abc&stars=1',
-    priority: 'high'
-  });
-  assert.equal(priorities.at(-1), 'high');
-  assert.equal(Object.hasOwn(sent, 'priority'), false);
+  const options = {
+  method: 'POST',
+  body: 'accountID=1&gjp2=abc&stars=1',
+  priority: 'high'
+};
+const pending = context.window.fetch('https://www.boomlings.com/database/updateGJUserScore22.php', options);
+options.priority = 'low';
+await pending;
+assert.equal(priorities.at(-1), 'high');
+const scoreRequest = new Request('https://www.boomlings.com/database/updateGJUserScore22.php', {
+  method: 'POST',
+  body: 'accountID=1&gjp2=abc&stars=1'
+});
+await context.window.fetch(scoreRequest, null);
+assert.equal(priorities.at(-1), undefined);
+assert.equal(Object.hasOwn(sent, 'priority'), false);
 });

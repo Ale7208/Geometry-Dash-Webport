@@ -169,9 +169,10 @@ window.fetch=function(input,init){
   if(target===null)return nativeFetch(input,init);
   var method=(init&&init.method)||(input&&input.method)||"GET";
   if(scoreUpdate(target,method)){
+    var requestPriority=init&&init.priority!==undefined?init.priority:undefined;
     var effectiveRequest;
     try{effectiveRequest=new Request(input,init);}catch(error){return Promise.reject(error);}
-    var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)return Promise.reject(abortReason);return fetchMissingScoreSession(effectiveRequest).then(function(missing){var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)throw abortReason;return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(effectiveRequest,undefined,target,init&&init.priority);});
+    var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)return Promise.reject(abortReason);return fetchMissingScoreSession(effectiveRequest).then(function(missing){var abortReason=scoreAbortReason(effectiveRequest);if(abortReason)throw abortReason;return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):hostlessFetch(effectiveRequest,undefined,target,requestPriority);});
   }
   if(window.__gdNgFetchWithSongCapture)return window.__gdNgFetchWithSongCapture(input,init,target);
   return hostlessFetch(input,init,target);
@@ -396,20 +397,24 @@ function __gdNgLooksLikeSongResponse(response, rangeRequested) {
     var status = Number(response.status);
     var headers = response.headers;
     var contentRange = headers && typeof headers.get === "function" ? String(headers.get("content-range") || "").trim() : "";
+    var rawContentType = headers && typeof headers.get === "function" ? String(headers.get("content-type") || "").trim() : "";
+    var contentType = rawContentType.toLowerCase().split(";", 1)[0].trim();
     if (status === 206) {
-      var match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange);
-      if (!rangeRequested || !match) return false;
-      var start = Number(match[1]);
-      var end = Number(match[2]);
-      var total = match[3] === "*" ? null : Number(match[3]);
-      if (end < start || (total !== null && end >= total)) return false;
+      if (!rangeRequested) return false;
+      if (contentRange) {
+        var match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange);
+        if (!match) return false;
+        var start = Number(match[1]);
+        var end = Number(match[2]);
+        var total = match[3] === "*" ? null : Number(match[3]);
+        if (end < start || (total !== null && end >= total)) return false;
+      } else if (contentType !== "multipart/byteranges" || !/;\s*boundary=(?:"[^"]+"|[^;\s]+)/i.test(rawContentType)) {
+        return false;
+      }
     } else if (status !== 200 || contentRange) {
       return false;
     }
-    if (headers && typeof headers.get === "function") {
-      var contentType = String(headers.get("content-type") || "").toLowerCase().split(";", 1)[0].trim();
-      if (contentType.indexOf("text/") === 0 || contentType === "application/json" || /\+json$/i.test(contentType)) return false;
-    }
+    if (contentType.indexOf("text/") === 0 || contentType === "application/json" || /\+json$/i.test(contentType)) return false;
     return true;
   } catch (_) {
     return false;
