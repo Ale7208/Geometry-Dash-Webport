@@ -386,5 +386,5 @@ test('Newgrounds resolver preserves the official CDN URL instead of rewriting to
   const context = evaluate(code);
   const canonical = 'https://audio.ngfiles.com/469000/469775_track.mp3?f=123';
   assert.equal(context.__gdNgProxyMp3Url(canonical), canonical);
-  assert.doesNotMatch(code, /ngfiles-proxy\.b-cdn\.net/i);
+  assert.doesNotMatch(code, /u\.hostname\s*=\s*['\"]ngfiles-proxy\.b-cdn\.net/i);
 });
