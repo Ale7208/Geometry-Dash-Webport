@@ -381,10 +381,29 @@ test('WISP doFetch inherits the signal from a Request when init.signal is absent
   assert.equal(seenSignal, request.signal);
 });
 
-test('Newgrounds resolver preserves the official CDN URL instead of rewriting to an unverified mirror', () => {
-  const code = between('function __gdNgProxyMp3Url(', '\nfunction __gdNgStoreSongInfo');
-  const context = evaluate(code);
+test('Newgrounds MP3 requests use Hostless OpenDash while preserving the official audio host', () => {
+  const code = between('function __gdNgProxyMp3Url(', '\\nfunction __gdNgStoreSongInfo');
+  const proxyBase = 'https://gd-odproxy.hostless.app/odproxy/';
+  const context = evaluate(code, {
+    window: {
+      __gdHostlessProxyBase: proxyBase,
+      __gdProxyBuild(base, target) {
+        const url = new URL(target);
+        return base + url.hostname + url.pathname + url.search;
+      }
+    }
+  });
   const canonical = 'https://audio.ngfiles.com/469000/469775_track.mp3?f=123';
-  assert.equal(context.__gdNgProxyMp3Url(canonical), canonical);
-  assert.doesNotMatch(code, /u\.hostname\s*=\s*['\"]ngfiles-proxy\.b-cdn\.net/i);
+  assert.equal(
+    context.__gdNgProxyMp3Url(canonical),
+    proxyBase + 'audio.ngfiles.com/469000/469775_track.mp3?f=123'
+  );
+  assert.equal(
+    context.__gdNgProxyMp3Url('https://audio-download.ngfiles.com/469000/469775_track.mp3'),
+    proxyBase + 'audio-download.ngfiles.com/469000/469775_track.mp3'
+  );
+  assert.throws(
+    () => context.__gdNgProxyMp3Url('https://example.com/file.mp3'),
+    /official audio host/
+  );
 });
