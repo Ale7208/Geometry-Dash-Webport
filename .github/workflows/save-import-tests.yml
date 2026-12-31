@@ -1,0 +1,26 @@
+name: Save import regression tests
+
+on:
+  push:
+    paths:
+      - "index.html"
+      - "tests/save-import.test.mjs"
+      - ".github/workflows/save-import-tests.yml"
+  pull_request:
+    paths:
+      - "index.html"
+      - "tests/save-import.test.mjs"
+      - ".github/workflows/save-import-tests.yml"
+
+jobs:
+  save-import-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run save import regression tests
+        run: node --test tests/save-import.test.mjs
