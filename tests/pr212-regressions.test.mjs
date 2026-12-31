@@ -50,6 +50,19 @@ function createLocalScoreHarness({ onEvent, withOpen = false } = {}) {
   });
   return { context, xhr: new FakeXHR(), timers };
 }
+function createScoreFetchHarness() {
+  let sent = false;
+  const code = "var nativeFetch=window.fetch.bind(window);\n" + between("function scoreUpdate(", "function restoreNativeXhrProperties(");
+  const context = evaluate(code, {
+    window: {
+      fetch: async () => { sent = true; return new Response("ok"); },
+      __gdProxyTarget: () => "https://www.boomlings.com/database/updateGJUserScore22.php",
+      __gdHostlessProxyBase: "https://gd-odproxy.hostless.app/odproxy/",
+      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
+    }
+  });
+  return { context, didSend: () => sent };
+}
 test('song-list parsing does not split inside an artist ID ending in 1', () => {
   const code = between('function __gdNgCommitSongRecord(', '\n\n/* Capture exact field-10');
   const links = new Map();
@@ -240,38 +253,17 @@ test('authenticated score fetch works when Request.prototype.body is unavailable
 });
 
 test('synthetic score fetch rejects an already-aborted effective Request', async () => {
-  const code = 'var nativeFetch=window.fetch.bind(window);\n' +
-    between('function scoreUpdate(', 'function restoreNativeXhrProperties(');
-  let sent = false;
-  const context = evaluate(code, {
-    window: {
-      fetch: async request => { sent = true; return new Response('ok'); },
-      __gdProxyTarget: () => 'https://www.boomlings.com/database/updateGJUserScore22.php',
-      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
-      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
-    }
-  });
+  const { context, didSend } = createScoreFetchHarness();
   const controller = new AbortController();
   const reason = new DOMException('cancelled before inspection', 'AbortError');
   controller.abort(reason);
   await assert.rejects(context.window.fetch('https://www.boomlings.com/database/updateGJUserScore22.php', {
     method: 'POST', body: 'stars=1', signal: controller.signal
   }), error => error === reason);
-  assert.equal(sent, false);
+  assert.equal(didSend(), false);
 });
-
 test('synthetic score fetch rejects if aborted during session inspection', async () => {
-  const code = 'var nativeFetch=window.fetch.bind(window);\n' +
-    between('function scoreUpdate(', 'function restoreNativeXhrProperties(');
-  let sent = false;
-  const context = evaluate(code, {
-    window: {
-      fetch: async request => { sent = true; return new Response('ok'); },
-      __gdProxyTarget: () => 'https://www.boomlings.com/database/updateGJUserScore22.php',
-      __gdHostlessProxyBase: 'https://gd-odproxy.hostless.app/odproxy/',
-      __gdProxyBuild: (base, target) => base + new URL(target).hostname + new URL(target).pathname
-    }
-  });
+  const { context, didSend } = createScoreFetchHarness();
   const controller = new AbortController();
   const reason = new DOMException('cancelled during inspection', 'AbortError');
   const originalClone = Request.prototype.clone;
@@ -290,9 +282,8 @@ test('synthetic score fetch rejects if aborted during session inspection', async
   } finally {
     Request.prototype.clone = originalClone;
   }
-  assert.equal(sent, false);
+  assert.equal(didSend(), false);
 });
-
 test('local-score XHR abort during readyState 2 stops synthetic success', () => {
   const { context, xhr, timers } = createLocalScoreHarness({
     onEvent(event) { if (event.type === 'readystatechange' && this.readyState === 2) this.abort(); }
