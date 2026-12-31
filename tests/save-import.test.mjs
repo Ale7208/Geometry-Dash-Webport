@@ -56,6 +56,12 @@ test('stream validator accepts each expected Geometry Dash save type', async () 
   await api.validateSaveData(manager, 'CCGameManager.dat');
   await api.validateSaveData(levels, 'CCLocalLevels.dat');
 });
+test('stream validator accepts a real CCLocalLevels save fixture', async () => {
+  const encoded = 'H4sIAAAAAAAAC5WUXW-CMBSGr_VXLN5vUIqIScV0TicCxs051BtilCCCXxRR__38hBK7peOmJ32fkrfvaQ6qH5bhU-JGxF-vaiXwIpbqWhFtQp_E-W2tWEAzfxqf1gIK3KNmmpYjAiSc6_PeXbyqjk9wFKVqAcXRzn0SMiBwREpND9_ERtPI1ALyV7HruZEmI-FeUrBMoySO_JWntWWi49vXgNDa7SHW8aEljgZrR7e9704wx5X9q2SqPTIgQdeZddrvjao1T94aWLfnojkd9bG8NcBwYhPvOFqq6tdzX7FafVIdk-4w6Sbu-FOdWvF2EdiiYi2MuB0Y5Q0cLxRv1YOm89HsEbwjI9w8uajVkHAzR3kvM7z3wsnRjVg0gDRORXrTJcBKTWKmBhQWC9gJi0y2zIYrf5vUcyYjdxJqp99fVpqSHiioMDD4gAEGlbtr9tiuMn25tAliPv8rCbhJiZuE3KTMTZa5SYWbrHCTKjdZ5U_-H03i6RISsnmVllSVTriskb-8-_shJFymplb8ARQM5MJUBQAA';
+  const raw = new Uint8Array(encoded.length);
+  for (let i = 0; i < encoded.length; i++) raw[i] = encoded.charCodeAt(i) ^ 0x0b;
+  await api.validateSaveData(raw, 'CCLocalLevels.dat');
+});
 
 test('stream validator rejects truncated plist data and mismatched save types', async () => {
   const manager = await makeSave(managerXml);
