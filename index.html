@@ -1613,22 +1613,22 @@ ensureTimer();
     return bytes;
   }
   async function validateSaveData(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.length < 16 ||
-        typeof DecompressionStream !== 'function')
+    if (!(bytes instanceof Uint8Array) || bytes.length < 16)
       throw new Error('Invalid Geometry Dash save file.');
-    var encodedParts = [];
+    if (typeof DecompressionStream !== 'function')
+      throw new Error('Save validation is not supported by this browser.');
+    var encoded = '';
     for (var offset = 0; offset < bytes.length; offset += 0x8000) {
       var part = bytes.subarray(offset, offset + 0x8000);
-      var encodedPart = '';
+      var decoded = new Uint8Array(part.length);
       for (var i = 0; i < part.length; ++i) {
-        var character = part[i] ^ 0x0b;
-        if (character > 0x7f)
+        decoded[i] = part[i] ^ 0x0b;
+        if (decoded[i] > 0x7f)
           throw new Error('Invalid Geometry Dash save file.');
-        encodedPart += String.fromCharCode(character);
       }
-      encodedParts.push(encodedPart);
+      encoded += String.fromCharCode.apply(null, decoded);
     }
-    var encoded = encodedParts.join('').replace(/-/g, '+').replace(/_/g, '/');
+    encoded = encoded.replace(/-/g, '+').replace(/_/g, '/');
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1)
       throw new Error('Invalid Geometry Dash save file.');
     encoded += '='.repeat((4 - encoded.length % 4) % 4);
@@ -1649,11 +1649,10 @@ ensureTimer();
       while (true) {
         var result = await reader.read();
         if (result.done) break;
-        if (prefix.length < 4096) {
+        if (prefix.length < 4096)
           prefix += decoder.decode(
             result.value.subarray(0, 4096 - prefix.length), { stream: true }
           );
-        }
       }
       prefix += decoder.decode();
     } catch (error) {
@@ -1778,7 +1777,8 @@ ensureTimer();
       var validationErrors = [
         'Unsupported save format.', 'Invalid save files.',
         'Invalid JSON file.', 'Invalid Base64.',
-        'Invalid Geometry Dash save file.'
+        'Invalid Geometry Dash save file.',
+        'Save validation is not supported by this browser.'
       ];
       setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
         'Invalid or incompatible file.', true);
