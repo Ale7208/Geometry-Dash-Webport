@@ -263,6 +263,8 @@ function coolDown(base){if(base===window.__gdHostlessProxyBase)return;var until=
 function skipped(base,target){if(base===window.__gdHostlessProxyBase)return false;if(fallbackWorker(base)&&target.toLowerCase().indexOf("gjaccount")>=0)return true;var until=workerCooldowns[base]||0;try{until=Math.max(until,Number(localStorage.getItem("gdProxyCooldown:"+base))||0);}catch(e){}if(until<=Date.now()){delete workerCooldowns[base];return false;}workerCooldowns[base]=until;return true;}
 function nextProxy(target,idx){for(var i=idx+1;i<window.__gdProxyBases.length;i++)if(!skipped(window.__gdProxyBases[i],target))return i;return -1;}
 function cloudflareHtml(res){var type=(res.headers.get("content-type")||"").toLowerCase();if(type.indexOf("html")<0)return Promise.resolve(false);if((res.headers.get("server")||"").toLowerCase().indexOf("cloudflare")>=0||res.headers.get("cf-ray"))return Promise.resolve(true);return res.clone().text().then(function(body){return /cloudflare|cf-error|error\s*1027/i.test(body);});}
+function shouldWispFallback(response){if(retryable(response.status)||response.status===1027)return Promise.resolve(true);return cloudflareHtml(response).catch(function(){return false;});}
+window.__gdShouldWispFallback=shouldWispFallback;
 function attempt(input,init,target,idx,requestTemplate){
 if(idx>=0&&secret(init)&&window.__gdProxyBases[idx]!==window.__gdHostlessProxyBase)return Promise.reject(new TypeError("login data is only sent through the allowed proxy"));
 var base=window.__gdProxyBases[idx];
@@ -276,19 +278,20 @@ if(res.status===429||res.status===1027){coolDown(base);return advance(res);}
 return cloudflareHtml(res).then(function(isCloudflare){if(isCloudflare){coolDown(base);return advance(res);}if(retryable(res.status))return advance(res);return res;});
 },function(err){var next=nextProxy(target,idx);if(next>=0)return attempt(input,init,target,next,requestTemplate);throw err;});
 }
-window.fetch=function(input,init){var u=(typeof input==="string")?input:(input&&input.url);var target=window.__gdProxyTarget(u);if(target===null)return nativeFetch(input,init);var method=(init&&init.method)||(input&&input.method)||"GET";var requestTemplate=null;try{if(typeof Request!=="undefined"&&input instanceof Request)requestTemplate=input.clone();}catch(e){}function replayInput(){return requestTemplate?requestTemplate.clone():input;}async function wispFallback(error){if(await window.__gdHasSecretRequest(requestTemplate||input,init)||accountRequest(target,method)||!window.__gdWispEligible||!window.__gdWispEligible(target))throw error||new TypeError("Hostless proxy request failed");if(wispDebug())wispDiag("[gd-wisp] Hostless failed; trying WISP:",error);return window.__gdWispFetch(replayInput(),init,target);}function send(){var first=nextProxy(target,-1);var hostless=first<0?Promise.reject(new TypeError("Hostless proxy unavailable")):attempt(input,init,target,first,requestTemplate);return hostless.then(function(response){if(retryable(response.status)||response.status===1027)return wispFallback(new TypeError("Hostless returned HTTP "+response.status));return response;},wispFallback);}if(accountRequest(target,method))return accountFetch(input,init,target);if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):send();});if(window.__gdNgFetchWithSongCapture)return window.__gdNgFetchWithSongCapture(input,init,target);return send();};
+window.fetch=function(input,init){var u=(typeof input==="string")?input:(input&&input.url);var target=window.__gdProxyTarget(u);if(target===null)return nativeFetch(input,init);var method=(init&&init.method)||(input&&input.method)||"GET";var requestTemplate=null;try{if(typeof Request!=="undefined"&&input instanceof Request)requestTemplate=input.clone();}catch(e){}function replayInput(){return requestTemplate?requestTemplate.clone():input;}async function wispFallback(error){if((init&&init.signal&&init.signal.aborted)||await window.__gdHasSecretRequest(requestTemplate||input,init)||accountRequest(target,method)||!window.__gdWispEligible||!window.__gdWispEligible(target))throw error||new TypeError("Hostless proxy request failed");return window.__gdWispFetch(replayInput(),init,target);}function send(){var first=nextProxy(target,-1);var hostless=first<0?Promise.reject(new TypeError("Hostless proxy unavailable")):attempt(input,init,target,first,requestTemplate);return hostless.then(function(response){return shouldWispFallback(response).then(function(shouldFallback){return shouldFallback?wispFallback(new TypeError("Hostless returned HTTP "+response.status)):response;});},wispFallback);}if(accountRequest(target,method))return accountFetch(input,init,target);if(scoreUpdate(target,method))return fetchMissingScoreSession(input,init).then(function(missing){return missing?new Response("1",{status:200,headers:{"Content-Type":"text/plain;charset=UTF-8"}}):send();});if(window.__gdNgFetchWithSongCapture)return window.__gdNgFetchWithSongCapture(input,init,target);return send();};
 var nativeOpen=window.__gdWispNativeXhrOpen||XMLHttpRequest.prototype.open;
 function restoreNativeXhrProperties(xhr){["readyState","status","statusText","responseURL","responseType","responseText","response","responseXML","getResponseHeader","getAllResponseHeaders"].forEach(function(key){try{delete xhr[key];}catch(e){}});}
-XMLHttpRequest.prototype.open=function(method,url){restoreNativeXhrProperties(this);if(this.__gdLocalScoreTimer){clearTimeout(this.__gdLocalScoreTimer);this.__gdLocalScoreTimer=null;}this.__gdWispXhrState=null;this.__gdProxyWorkerBase=null;this.__gdProxyState=null;this.__gdProxyScoreTarget=null;this.__gdAccountState=null;if(typeof url==="string"){var target=window.__gdProxyTarget(url);if(target!==null){if(accountRequest(target,method)){var first=nextAccountProxy;nextAccountProxy=(nextAccountProxy+1)%window.__gdAccountProxyBases.length;var args=Array.prototype.slice.call(arguments);this.__gdAccountState={target:target,method:method,openArgs:args,first:first,attempt:0,headers:[],body:null,inFlight:false,suppressLoadEnd:false};args[1]=window.__gdProxyBuild(window.__gdAccountProxyBases[first],target);return nativeOpen.apply(this,args);}if(scoreUpdate(target,method))this.__gdProxyScoreTarget=target;var base=window.__gdProxyBase||window.__gdProxyBases[0],idx=window.__gdProxyBases.indexOf(base);if(idx<0)idx=0;if(skipped(base,target)){var next=nextProxy(target,-1);if(next<0&&url.indexOf("/__proxy?url=")<0)return nativeOpen.apply(this,arguments);if(next>=0){idx=next;base=window.__gdProxyBases[idx];}}var openArgs=Array.prototype.slice.call(arguments);this.__gdProxyState={target:target,method:method,openArgs:openArgs,index:idx,headers:[],body:null,inFlight:false,suppressLoadEnd:false};arguments[1]=window.__gdProxyBuild(base,target);}}return nativeOpen.apply(this,arguments);};
+XMLHttpRequest.prototype.open=function(method,url){restoreNativeXhrProperties(this);if(this.__gdLocalScoreTimer){clearTimeout(this.__gdLocalScoreTimer);this.__gdLocalScoreTimer=null;}this.__gdWispXhrState=null;this.__gdProxyWorkerBase=null;this.__gdProxyState=null;this.__gdProxyScoreTarget=null;this.__gdLocalScoreAbort=null;this.__gdAccountState=null;if(typeof url==="string"){var target=window.__gdProxyTarget(url);if(target!==null){if(accountRequest(target,method)){var first=nextAccountProxy;nextAccountProxy=(nextAccountProxy+1)%window.__gdAccountProxyBases.length;var args=Array.prototype.slice.call(arguments);this.__gdAccountState={target:target,method:method,openArgs:args,first:first,attempt:0,headers:[],body:null,inFlight:false,suppressLoadEnd:false};args[1]=window.__gdProxyBuild(window.__gdAccountProxyBases[first],target);return nativeOpen.apply(this,args);}if(scoreUpdate(target,method))this.__gdProxyScoreTarget=target;var base=window.__gdProxyBase||window.__gdProxyBases[0],idx=window.__gdProxyBases.indexOf(base);if(idx<0)idx=0;if(skipped(base,target)){var next=nextProxy(target,-1);if(next<0&&url.indexOf("/__proxy?url=")<0)return nativeOpen.apply(this,arguments);if(next>=0){idx=next;base=window.__gdProxyBases[idx];}}var openArgs=Array.prototype.slice.call(arguments);this.__gdProxyState={target:target,method:method,openArgs:openArgs,index:idx,headers:[],body:null,inFlight:false,suppressLoadEnd:false};arguments[1]=window.__gdProxyBuild(base,target);}}return nativeOpen.apply(this,arguments);};
 XMLHttpRequest.prototype.setRequestHeader=function(name,value){var ws=this.__gdWispXhrState;if(ws){ws.h.push([String(name),String(value)]);return;}var account=this.__gdAccountState,state=this.__gdProxyState;if(account)account.headers.push([name,value]);else if(state)state.headers.push([name,value]);return nativeSetRequestHeader.apply(this,arguments);};
-function localScoreXhr(xhr,target){var state=1;function define(name,get){Object.defineProperty(xhr,name,{configurable:true,get:get});}define("readyState",function(){return state;});define("status",function(){return state>=2?200:0;});define("statusText",function(){return state>=2?"OK":"";});define("responseURL",function(){return state>=2?target:"";});define("responseText",function(){if(xhr.responseType!==""&&xhr.responseType!=="text")throw new DOMException("responseText is unavailable for this responseType","InvalidStateError");return state>=3?"1":"";});define("response",function(){if(state<3)return null;switch(xhr.responseType){case "json":return 1;case "arraybuffer":return new TextEncoder().encode("1").buffer;case "blob":return new Blob(["1"],{type:"text/plain;charset=UTF-8"});case "document":return null;default:return "1";}});xhr.getResponseHeader=function(name){return String(name).toLowerCase()==="content-type"?"text/plain;charset=UTF-8":null;};xhr.getAllResponseHeaders=function(){return "content-type: text/plain;charset=UTF-8\r\n";};xhr.dispatchEvent(new Event("loadstart"));xhr.__gdLocalScoreTimer=setTimeout(function(){xhr.__gdLocalScoreTimer=null;if(xhr.__gdProxyScoreTarget!==target)return;state=2;xhr.dispatchEvent(new Event("readystatechange"));state=3;xhr.dispatchEvent(new Event("readystatechange"));state=4;xhr.dispatchEvent(new Event("readystatechange"));xhr.dispatchEvent(new Event("load"));xhr.dispatchEvent(new Event("loadend"));},0);}
+function localScoreXhr(xhr,target){var state=1,completed=false;function define(name,get){Object.defineProperty(xhr,name,{configurable:true,get:get});}function abortLocalScore(){if(completed)return;completed=true;if(xhr.__gdLocalScoreTimer){clearTimeout(xhr.__gdLocalScoreTimer);xhr.__gdLocalScoreTimer=null;}state=0;xhr.__gdProxyScoreTarget=null;xhr.__gdLocalScoreAbort=null;xhr.dispatchEvent(new Event("abort"));xhr.dispatchEvent(new Event("loadend"));}define("readyState",function(){return state;});define("status",function(){return state>=2?200:0;});define("statusText",function(){return state>=2?"OK":"";});define("responseURL",function(){return state>=2?target:"";});define("responseText",function(){if(xhr.responseType!==""&&xhr.responseType!=="text")throw new DOMException("responseText is unavailable for this responseType","InvalidStateError");return state>=3?"1":"";});define("response",function(){if(state<3)return null;switch(xhr.responseType){case "json":return 1;case "arraybuffer":return new TextEncoder().encode("1").buffer;case "blob":return new Blob(["1"],{type:"text/plain;charset=UTF-8"});case "document":return null;default:return "1";}});xhr.getResponseHeader=function(name){return String(name).toLowerCase()==="content-type"?"text/plain;charset=UTF-8":null;};xhr.getAllResponseHeaders=function(){return "content-type: text/plain;charset=UTF-8\r\n";};xhr.__gdLocalScoreAbort=abortLocalScore;xhr.dispatchEvent(new Event("loadstart"));xhr.__gdLocalScoreTimer=setTimeout(function(){xhr.__gdLocalScoreTimer=null;if(completed||xhr.__gdProxyScoreTarget!==target)return;completed=true;state=2;xhr.dispatchEvent(new Event("readystatechange"));state=3;xhr.dispatchEvent(new Event("readystatechange"));state=4;xhr.dispatchEvent(new Event("readystatechange"));xhr.__gdLocalScoreAbort=null;xhr.dispatchEvent(new Event("load"));xhr.dispatchEvent(new Event("loadend"));},0);}
 function accountResponseValue(xhr){try{if(xhr.responseType===""||xhr.responseType==="text")return xhr.responseText;var value=xhr.response;return typeof value==="string"?value:JSON.stringify(value);}catch(e){return "<response unavailable>";}}
 function retryAccountXhr(xhr,event){var state=xhr.__gdAccountState;if(!state)return false;if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}if(event.type==="readystatechange"){if(state.inFlight&&state.attempt+1<window.__gdAccountProxyBases.length&&xhr.readyState===4&&!(xhr.status>=200&&xhr.status<300))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;var base=window.__gdAccountProxyBases[(state.first+state.attempt)%window.__gdAccountProxyBases.length];accountDebug(base,event.type==="load"?accountResponseValue(xhr):"<network error>");if(event.type==="load"&&xhr.status>=200&&xhr.status<300){state.inFlight=false;return false;}if(state.attempt+1>=window.__gdAccountProxyBases.length){state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.attempt++;setTimeout(function(){var nextBase=window.__gdAccountProxyBases[(state.first+state.attempt)%window.__gdAccountProxyBases.length],args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(nextBase,state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
 function proxyXhrCloudflare(xhr){var type=(xhr.getResponseHeader("content-type")||"").toLowerCase();if(type.indexOf("html")<0)return false;if((xhr.getResponseHeader("server")||"").toLowerCase().indexOf("cloudflare")>=0||xhr.getResponseHeader("cf-ray"))return true;try{return (xhr.responseType===""||xhr.responseType==="text")&&/cloudflare|cf-error|error\s*1027/i.test(xhr.responseText);}catch(e){return false;}}
 function proxyXhrShouldRetry(xhr){return retryable(xhr.status)||xhr.status===1027||proxyXhrCloudflare(xhr);}
-function retryProxyXhr(xhr,event){var state=xhr.__gdProxyState;if(!state)return false;if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}var next=nextProxy(state.target,state.index);if(event.type==="readystatechange"){if(state.inFlight&&xhr.readyState===4&&(proxyXhrShouldRetry(xhr)||xhr.status===0)&&(next>=0||(window.__gdWispEligible&&window.__gdWispEligible(state.target)&&!secret({body:state.body}))))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;if(event.type==="load"&&!proxyXhrShouldRetry(xhr)){state.inFlight=false;return false;}if(event.type!=="load"&&event.type!=="error"&&event.type!=="timeout")return false;if(xhr.status===429||xhr.status===1027||proxyXhrCloudflare(xhr))coolDown(window.__gdProxyBases[state.index]);if(next<0){if(window.__gdWispEligible&&window.__gdWispEligible(state.target)&&!secret({body:state.body})){event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;setTimeout(function(){if(xhr.__gdProxyState!==state)return;try{var savedTimeout=xhr.timeout,savedCredentials=xhr.withCredentials,savedResponseType=xhr.responseType;var wispArgs=state.openArgs.slice();wispArgs[1]=state.target;window.__gdWispOpen.apply(xhr,wispArgs);xhr.timeout=savedTimeout;xhr.withCredentials=savedCredentials;xhr.responseType=savedResponseType;for(var wi=0;wi<state.headers.length;wi++)xhr.setRequestHeader(state.headers[wi][0],state.headers[wi][1]);window.__gdWispSend.call(xhr,state.body);}catch(wispError){if(wispDebug())wispDiag("[gd-wisp] XHR fallback failed:",wispError);try{xhr.dispatchEvent(new Event("error"));xhr.dispatchEvent(new Event("loadend"));}catch(_){}}},0);return true;}state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.index=next;setTimeout(function(){if(xhr.__gdProxyState!==state)return;var args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(window.__gdProxyBases[state.index],state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
+function retryProxyXhr(xhr,event){var state=xhr.__gdProxyState;if(!state)return false;if(event.type==="loadend"){if(state.suppressLoadEnd){state.suppressLoadEnd=false;event.stopImmediatePropagation();return true;}return false;}var next=nextProxy(state.target,state.index);if(event.type==="readystatechange"){if(state.inFlight&&xhr.readyState===4&&(proxyXhrShouldRetry(xhr)||xhr.status===0)&&(next>=0||(window.__gdWispEligible&&window.__gdWispEligible(state.target)&&!secret({body:state.body}))))event.stopImmediatePropagation();return false;}if(!state.inFlight)return false;if(event.type==="load"&&!proxyXhrShouldRetry(xhr)){state.inFlight=false;return false;}if(event.type!=="load"&&event.type!=="error"&&event.type!=="timeout")return false;if(xhr.status===429||xhr.status===1027||proxyXhrCloudflare(xhr))coolDown(window.__gdProxyBases[state.index]);if(next<0){if(window.__gdWispEligible&&window.__gdWispEligible(state.target)&&!secret({body:state.body})){event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;setTimeout(function(){if(xhr.__gdProxyState!==state)return;try{var savedTimeout=xhr.timeout,savedResponseType=xhr.responseType;var wispArgs=state.openArgs.slice();wispArgs[1]=state.target;window.__gdWispOpen.apply(xhr,wispArgs);xhr.timeout=savedTimeout;xhr.responseType=savedResponseType;for(var wi=0;wi<state.headers.length;wi++)xhr.setRequestHeader(state.headers[wi][0],state.headers[wi][1]);window.__gdWispSend.call(xhr,state.body);}catch(wispError){try{xhr.dispatchEvent(new Event("error"));xhr.dispatchEvent(new Event("loadend"));}catch(_){}}},0);return true;}state.inFlight=false;return false;}event.stopImmediatePropagation();state.inFlight=false;state.suppressLoadEnd=true;state.index=next;setTimeout(function(){if(xhr.__gdProxyState!==state)return;var args=state.openArgs.slice(),timeout=xhr.timeout,withCredentials=xhr.withCredentials,responseType=xhr.responseType;args[1]=window.__gdProxyBuild(window.__gdProxyBases[state.index],state.target);nativeOpen.apply(xhr,args);xhr.timeout=timeout;xhr.withCredentials=withCredentials;xhr.responseType=responseType;for(var i=0;i<state.headers.length;i++)nativeSetRequestHeader.call(xhr,state.headers[i][0],state.headers[i][1]);state.inFlight=true;nativeSend.call(xhr,state.body);},0);return true;}
 var nativeAbortForProxy=XMLHttpRequest.prototype.abort;
 XMLHttpRequest.prototype.abort=function(){
+  if(this.__gdLocalScoreAbort){var abortLocalScore=this.__gdLocalScoreAbort;this.__gdLocalScoreAbort=null;abortLocalScore();}
   if(this.__gdProxyState){this.__gdProxyState.inFlight=false;this.__gdProxyState=null;}
   if(this.__gdAccountState){this.__gdAccountState.inFlight=false;this.__gdAccountState=null;}
   this.__gdProxyScoreTarget=null;
@@ -326,20 +329,29 @@ var __gdNgOriginalBeforeSongCapture = function(input, init, target) {
   var raw = String(target || (typeof input === "string" ? input : (input && input.url)) || "");
   var proxyTarget = window.__gdProxyTarget(raw);
   var url = proxyTarget !== null ? window.__gdProxyBuild(window.__gdHostlessProxyBase, proxyTarget) : raw;
-  var requestTemplate = null;
-  try { if (typeof Request !== "undefined" && input instanceof Request) requestTemplate = input.clone(); } catch (_) {}
+  var effectiveRequest = null;
+  try {
+    if (typeof Request !== "undefined") {
+      effectiveRequest = input instanceof Request ? new Request(input, init) : new Request(url, init);
+    }
+  } catch (requestError) {
+    return Promise.reject(requestError);
+  }
+  var requestTemplate = effectiveRequest ? effectiveRequest.clone() : null;
   var source = requestTemplate || input;
-  var outbound = typeof input === "string" ? url : (requestTemplate ? new Request(url, requestTemplate.clone()) : url);
+  var outbound = requestTemplate ? new Request(url, requestTemplate.clone()) : url;
   function replayInput(){return requestTemplate ? requestTemplate.clone() : input;}
-  return __gdNgNativeFetch(outbound, init).then(function(response) {
-    if (response.status !== 400 && response.status !== 401 && response.status !== 403 && response.status !== 429 && response.status !== 502 && response.status !== 503 && response.status !== 504 && response.status !== 1027) return response;
-    return window.__gdHasSecretRequest(source, init).then(function(hasSecret) {
-      if (hasSecret || window.__gdIsAccountRequest(raw, (init && init.method) || (input && input.method) || "GET") || !window.__gdWispEligible || !window.__gdWispEligible(raw)) return response;
-      return window.__gdWispFetch(replayInput(), init, raw);
+  return __gdNgNativeFetch(outbound, requestTemplate ? undefined : init).then(function(response) {
+    return window.__gdShouldWispFallback(response).then(function(shouldFallback) {
+      if (!shouldFallback) return response;
+      return window.__gdHasSecretRequest(source, init).then(function(hasSecret) {
+        if (hasSecret || (init && init.signal && init.signal.aborted) || window.__gdIsAccountRequest(raw, (init && init.method) || (input && input.method) || "GET") || !window.__gdWispEligible || !window.__gdWispEligible(raw)) return response;
+        return window.__gdWispFetch(replayInput(), init, raw);
+      });
     });
   }, function(error) {
     return window.__gdHasSecretRequest(source, init).then(function(hasSecret) {
-      if (hasSecret || window.__gdIsAccountRequest(raw, (init && init.method) || (input && input.method) || "GET") || !window.__gdWispEligible || !window.__gdWispEligible(raw)) throw error;
+      if (hasSecret || (init && init.signal && init.signal.aborted) || window.__gdIsAccountRequest(raw, (init && init.method) || (input && input.method) || "GET") || !window.__gdWispEligible || !window.__gdWispEligible(raw)) throw error;
       return window.__gdWispFetch(replayInput(), init, raw);
     });
   });
@@ -458,8 +470,8 @@ function __gdNgLooksLikeSongResponse(response) {
     if (!response || Number(response.status) !== 200) return false;
     var headers = response.headers;
     if (headers && typeof headers.get === 'function') {
-      var contentType = String(headers.get('content-type') || '').toLowerCase();
-      if (contentType.indexOf('text/') === 0 || contentType.indexOf('application/json') >= 0) return false;
+      var contentType = String(headers.get('content-type') || '').toLowerCase().split(';', 1)[0].trim();
+      if (contentType.indexOf('text/') === 0 || contentType === 'application/json' || /\+json$/i.test(contentType)) return false;
       if (headers.get('content-range')) return false;
     }
     return true;
@@ -548,7 +560,7 @@ function __gdNgStoreSongInfoList(text) {
   if (hashParts.length >= 3 && hashParts[2]) source = hashParts[2];
   var chunks = source.indexOf('~:~') >= 0
     ? source.split('~:~')
-    : source.split(/(?=1~\|~\d{1,12}(?:~|$))/g);
+    : [source];
   var stored = 0;
   for (var c = 0; c < chunks.length && stored < 64; c++) {
     var fields = chunks[c].split('~|~');
@@ -628,6 +640,25 @@ window.__gdNgFetchWithSongCapture = __gdNgWispWithSongCapture;
 
 /* Query the same level-search endpoint that supplies embedded song metadata.
    This is the reliable fallback when the dedicated song-info endpoint returns -1. */
+async function __gdNgWithDeadline(operation, timeoutMs, label) {
+  var controller = new AbortController();
+  var timer;
+  var timeout = new Promise(function(_, reject) {
+    timer = setTimeout(function() {
+      try { controller.abort(); } catch (_) {}
+      reject(new Error(label + ' timed out'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve().then(function() { return operation(controller.signal); }),
+      timeout
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function __gdNgGetEmbeddedSongInfo(songId, forceRefresh) {
   var id = String(songId || '');
   if (!forceRefresh && __gdNgSongInfoLinks.has(id)) {
@@ -655,17 +686,23 @@ async function __gdNgGetEmbeddedSongInfo(songId, forceRefresh) {
   params.set('star', '0');
   params.set('noStar', '0');
   try {
-    var response = await window.fetch('https://www.boomlings.com/database/getGJLevels21.php', {
-      method:'POST',
-      headers:{'Accept':'text/plain,*/*','Content-Type':'application/x-www-form-urlencoded','User-Agent':' '},
-      body:params.toString(),
-      redirect:'manual'
-    });
-    if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+    var result = await __gdNgWithDeadline(async function(signal) {
+      var response = await window.fetch('https://www.boomlings.com/database/getGJLevels21.php', {
+        method:'POST',
+        headers:{'Accept':'text/plain,*/*','Content-Type':'application/x-www-form-urlencoded','User-Agent':' '},
+        body:params.toString(),
+        redirect:'manual',
+        signal:signal
+      });
+      if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+        return {response:response, body:''};
+      }
+      return {response:response, body:await response.text()};
+    }, 8000, 'level-list metadata lookup');
+    if (!result.response || Number(result.response.status) < 200 || Number(result.response.status) >= 300) {
       return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
     }
-    var body = await response.text();
-    if (body) __gdNgStoreSongInfoList(body);
+    if (result.body) __gdNgStoreSongInfoList(result.body);
   } catch (_) {}
   return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
 }
@@ -681,27 +718,27 @@ async function __gdNgGetSongInfoLink(songId) {
   }
 
   var body = 'secret=Wmfd2893gb&songID=' + encodeURIComponent(String(songId)) + '&gameVersion=22&binaryVersion=51&dvs=3';
-  var response = await __gdNgOriginalBeforeSongCapture(
-    'https://www.boomlings.com/database/getGJSongInfo.php',
-    {
-      method:'POST',
-      headers:{
-        'Accept':'text/plain,*/*',
-        'Content-Type':'application/x-www-form-urlencoded',
-        'User-Agent':' '
+  var text = await __gdNgWithDeadline(async function(signal) {
+    var response = await __gdNgOriginalBeforeSongCapture(
+      'https://www.boomlings.com/database/getGJSongInfo.php',
+      {
+        method:'POST',
+        headers:{
+          'Accept':'text/plain,*/*',
+          'Content-Type':'application/x-www-form-urlencoded',
+          'User-Agent':' '
+        },
+        body:body,
+        redirect:'manual',
+        signal:signal
       },
-      body:body,
-      redirect:'manual'
-    },
-    'https://www.boomlings.com/database/getGJSongInfo.php'
-  );
-
-  if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
-    throw new Error('song-info API returned HTTP ' + String(response && response.status || 0));
-  }
-
-  var text = '';
-  try { text = await response.text(); } catch (_) {}
+      'https://www.boomlings.com/database/getGJSongInfo.php'
+    );
+    if (!response || Number(response.status) < 200 || Number(response.status) >= 300) {
+      throw new Error('song-info API returned HTTP ' + String(response && response.status || 0));
+    }
+    return await response.text();
+  }, 8000, 'song-info metadata lookup');
   __gdNgStoreSongInfo(text);
   return {
     link: __gdNgSongInfoLinks.get(songId) || null,
