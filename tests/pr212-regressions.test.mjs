@@ -150,10 +150,11 @@ test('XHR WISP fallback does not write withCredentials after DONE and always emi
   const code = between('function retryProxyXhr(', '\nvar nativeAbortForProxy');
   const callbacks = [];
   let opened = 0;
+  let wispUrl;
   const context = evaluate(code, {
     window: {
       __gdWispEligible: () => true,
-      __gdWispOpen: () => { opened++; },
+      __gdWispOpen: (...args) => { opened++; wispUrl = args[1]; },
       __gdWispSend: () => { throw new Error('synthetic transport failed'); }
     },
     nextProxy: () => -1,
@@ -168,7 +169,7 @@ test('XHR WISP fallback does not write withCredentials after DONE and always emi
     __gdProxyState: {
       target: 'https://www.boomlings.com/database/getGJLevels21.php',
       index: 0,
-      openArgs: ['POST', 'https://www.boomlings.com/database/getGJLevels21.php'],
+      openArgs: ['POST', 'https://gd-webport.pages.dev/__proxy?url=https%3A%2F%2Fwww.boomlings.com%2Fdatabase%2FgetGJLevels21.php'],
       headers: [],
       body: 'public=1',
       inFlight: true,
@@ -185,8 +186,12 @@ test('XHR WISP fallback does not write withCredentials after DONE and always emi
   };
   assert.equal(context.retryProxyXhr(xhr, { type: 'load', stopImmediatePropagation() {} }), true);
   assert.equal(callbacks.length, 1);
+  let hostlessLoadEndStopped = false;
+  assert.equal(context.retryProxyXhr(xhr, { type: 'loadend', stopImmediatePropagation() { hostlessLoadEndStopped = true; } }), true);
+  assert.equal(hostlessLoadEndStopped, true);
   assert.doesNotThrow(() => callbacks[0]());
   assert.equal(opened, 1);
+  assert.equal(wispUrl, xhr.__gdProxyState.target);
   assert.deepEqual(events, ['error', 'loadend']);
 });
 
