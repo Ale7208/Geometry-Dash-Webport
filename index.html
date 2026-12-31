@@ -577,7 +577,7 @@ window.__gdNgFetchWithSongCapture = __gdNgWispWithSongCapture;
    This is the reliable fallback when the dedicated song-info endpoint returns -1. */
 async function __gdNgGetEmbeddedSongInfo(songId, forceRefresh) {
   var id = String(songId || '');
-  if (!forceRefresh && (__gdNgSongInfoLinks.has(id) || __gdNgSongNames.has(id))) {
+  if (!forceRefresh && __gdNgSongInfoLinks.has(id)) {
     return {link:__gdNgSongInfoLinks.get(id) || null, name:__gdNgSongNames.get(id) || null};
   }
   var params = new URLSearchParams();
