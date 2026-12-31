@@ -906,8 +906,8 @@ window.__gdNgResolvedSongUrls = __gdNgResolved;
 window.__gdNgSongInfoLinks = __gdNgSongInfoLinks;
 window.__gdNgSongNames = __gdNgSongNames;
 
-/* Newgrounds audio downloads use field 10 and the verified NGFiles mirror.
-   Other requests pass through Hostless first, with WISP as an eligible fallback. */
+/* Newgrounds audio downloads use field 10 and the Hostless/OpenDash route.
+   MP3 transfers stay outside WISP. */
 window.__gdNgFetchWithSongCapture = async function(input, init, target) {
   var raw = String(
     target ||
