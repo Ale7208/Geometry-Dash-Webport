@@ -1702,6 +1702,17 @@ ensureTimer();
       }
     }
 
+    function isPlistValueTag(name) {
+      return name === 'dict' || name === 'd' ||
+        name === 'array' || name === 'a' ||
+        name === 'string' || name === 's' ||
+        name === 'integer' || name === 'i' ||
+        name === 'real' || name === 'r' ||
+        name === 'data' || name === 'date' ||
+        name === 'true' || name === 'false' ||
+        name === 't' || name === 'f';
+    }
+
     function consumeTag(tag) {
       if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
       if (tag.startsWith('<!'))
@@ -1765,7 +1776,7 @@ ensureTimer();
             captureKeyFrame = null;
           }
         } else {
-          if (name === 'key' || name === 'k')
+          if (!isPlistValueTag(name))
             throw new Error('Invalid Geometry Dash save file.');
           if (parent.isRootDict && parent.pendingKey === 'playerUDID') {
             if (name !== 'string' && name !== 's')
@@ -1781,7 +1792,7 @@ ensureTimer();
           parent.expectingKey = true;
         }
       } else if (parent && parent.isArray) {
-        if (name === 'key' || name === 'k')
+        if (!isPlistValueTag(name))
           throw new Error('Invalid Geometry Dash save file.');
       } else if (parent) {
         throw new Error('Invalid Geometry Dash save file.');
