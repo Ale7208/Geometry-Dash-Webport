@@ -92,6 +92,14 @@ test('stream validator accepts long leading and trailing whitespace', async () =
 });
 
 
+test('stream validator accepts legitimate dictionary keys longer than 128 characters', async () => {
+  const longKey = 'custom_save_property_'.repeat(16);
+  const xml = '<plist><dict><key>playerUDID</key><string>x</string><key>' +
+    longKey + '</key><string>y</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
 test('stream validator rejects stray text in plist containers and between dictionary entries', async () => {
   const containerText = await makeSave('<plist><dict>stray<key>playerUDID</key><string>x</string></dict></plist>');
   const betweenEntries = await makeSave('<plist><dict><key>playerUDID</key>stray<string>x</string></dict></plist>');
