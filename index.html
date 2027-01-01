@@ -1694,7 +1694,18 @@ ensureTimer();
       for (var i = 0; i < value.length; ++i) {
         var character = value.charAt(i);
         if (!pendingEntity) {
-          if (character === '&') pendingEntity = '&';
+          if (character === '&') {
+            pendingEntity = '&';
+            continue;
+          }
+          var literalCodePoint = value.codePointAt(i);
+          if (!(literalCodePoint === 9 || literalCodePoint === 10 ||
+                literalCodePoint === 13 ||
+                (literalCodePoint >= 0x20 && literalCodePoint <= 0xd7ff) ||
+                (literalCodePoint >= 0xe000 && literalCodePoint <= 0xfffd) ||
+                (literalCodePoint >= 0x10000 && literalCodePoint <= 0x10ffff)))
+            throw new Error('Invalid Geometry Dash save file.');
+          if (literalCodePoint > 0xffff) ++i;
           continue;
         }
         if (character === '&' || pendingEntity.length >= 16)
