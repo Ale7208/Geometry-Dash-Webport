@@ -1744,7 +1744,7 @@ ensureTimer();
       validateXmlEntities(value);
       if (captureKey) {
         keyText += value;
-        if (keyText.length > 128)
+        if (keyText.length > 16 * 1024)
           throw new Error('Invalid Geometry Dash save file.');
         return;
       }
