@@ -221,6 +221,19 @@ test('legacy JSON import decodes escapes split across input chunks', async () =>
   context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
 });
 
+test('exportProgress rejects a second export while the first is still preparing', async () => {
+  let finishRead;
+  const originalReadRecords = context.readRecords;
+  context.readRecords = () => new Promise(resolve => { finishRead = resolve; });
+  const firstExport = api.exportProgress();
+  await assert.rejects(api.exportProgress(), /already in progress/);
+  finishRead({});
+  await assert.rejects(firstExport, /save file is missing/);
+  context.readRecords = originalReadRecords;
+  await assert.rejects(api.exportProgress(), /save file is missing/,
+    'the export lock must be released after a failed export');
+});
+
 test('exportProgress creates a binary archive that parseImport restores byte-for-byte', async () => {
   const manager = await makeSave(managerXml);
   const levels = await makeSave(levelsXml);

@@ -2017,9 +2017,14 @@ ensureTimer();
     await validateSaveData(gameManager, 'CCGameManager.dat');
     await validateSaveData(localLevels, 'CCLocalLevels.dat');
   }
+  var exportInProgress = false;
   async function exportProgress() {
-    setStatus('Preparing save export…');
-    var names = Object.keys(saveKeys);
+    if (exportInProgress)
+      throw new Error('A save export is already in progress.');
+    exportInProgress = true;
+    try {
+      setStatus('Preparing save export…');
+      var names = Object.keys(saveKeys);
     var records = await readRecords('gdwasm_saves', names.map(function (name) {
       return saveKeys[name];
     }));
@@ -2054,8 +2059,11 @@ ensureTimer();
     link.download = 'geometry_dash_save_' + datePart + '.gdsave';
     document.body.appendChild(link);
     link.click();
-    link.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    } finally {
+      exportInProgress = false;
+    }
   }
   var LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
   function createLegacyImportCursor(file) {
