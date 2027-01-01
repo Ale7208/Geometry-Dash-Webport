@@ -1771,6 +1771,7 @@ ensureTimer();
     }
 
     function consumeTag(tag) {
+      validateXmlCharacters(tag);
       if (pendingEntity)
         throw new Error('Invalid Geometry Dash save file.');
       if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
@@ -1908,7 +1909,7 @@ ensureTimer();
           if (commentEnd < 0) break;
           var commentText = xmlBuffer.slice(position + 4, commentEnd);
           validateXmlCharacters(commentText);
-          if (commentText.indexOf('--') >= 0)
+          if (commentText.indexOf('--') >= 0 || commentText.endsWith('-'))
             throw new Error('Invalid Geometry Dash save file.');
           position = commentEnd + 3;
           continue;
