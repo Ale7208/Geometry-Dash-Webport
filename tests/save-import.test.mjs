@@ -142,6 +142,19 @@ test('stream validator rejects forbidden XML characters inside comments and proc
     /Invalid Geometry Dash save file/);
 });
 
+
+test('stream validator rejects forbidden characters in tags and comments ending with a hyphen', async () => {
+  const invalidClosingTag = await makeSave('<plist><dict><key>playerUDID</key><string>x</string></dict\u000b></plist>');
+  const invalidSelfClosingTag = await makeSave('<plist><dict><key>playerUDID</key><string>x</string><key>flag</key><true/\u000b></dict></plist>');
+  const invalidComment = await makeSave('<plist><!--bad---><dict><key>playerUDID</key><string>x</string></dict></plist>');
+  await assert.rejects(api.validateSaveData(invalidClosingTag, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(invalidSelfClosingTag, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(invalidComment, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+});
+
 test('legacy JSON import decodes escaped application names, filenames and Base64 slashes', async () => {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let seed = 1234567;
