@@ -26,11 +26,8 @@ vm.runInContext(
 const api = context.saveImportApi;
 
 async function makeSave(xml) {
-  const stream = new CompressionStream('gzip');
-  const writer = stream.writable.getWriter();
-  await writer.write(new TextEncoder().encode(xml));
-  await writer.close();
-  const compressed = new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  const compressedStream = new Blob([xml]).stream().pipeThrough(new CompressionStream('gzip'));
+  const compressed = new Uint8Array(await new Response(compressedStream).arrayBuffer());
   let binary = '';
   for (const byte of compressed) binary += String.fromCharCode(byte);
   const base64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
