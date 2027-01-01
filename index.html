@@ -1677,8 +1677,6 @@ ensureTimer();
       throw new Error('Invalid Geometry Dash save file.');
     }
     var decoder = new TextDecoder();
-    var prefix = '';
-    var tail = '';
     var xmlBuffer = '';
     var tagStack = [];
     var rootSeen = false;
@@ -1746,11 +1744,26 @@ ensureTimer();
         return;
       }
 
-      var opening = /^<([A-Za-z_][\w:.-]*)(?:\s+[^<>]*?)?\s*(\/?)>$/.exec(tag);
-      if (!opening || rootClosed || captureKey)
+      if (rootClosed || captureKey || tag.charAt(0) !== '<' ||
+          tag.charAt(tag.length - 1) !== '>')
         throw new Error('Invalid Geometry Dash save file.');
-      var name = opening[1];
-      var selfClosing = opening[2] === '/';
+      var tagBody = tag.slice(1, -1);
+      var selfClosing = /\/\s*$/.test(tagBody);
+      if (selfClosing) tagBody = tagBody.replace(/\/\s*$/, '');
+      var nameEnd = 0;
+      while (nameEnd < tagBody.length) {
+        var code = tagBody.charCodeAt(nameEnd);
+        if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) ||
+              (code >= 48 && code <= 57 && nameEnd > 0) ||
+              code === 95 || code === 58 || code === 46 || code === 45))
+          break;
+        ++nameEnd;
+      }
+      var name = tagBody.slice(0, nameEnd);
+      if (!name || !/^[A-Za-z_][A-Za-z0-9_:.-]*$/.test(name) ||
+          (nameEnd < tagBody.length && !/\s/.test(tagBody.charAt(nameEnd))) ||
+          /[<>]/.test(tagBody.slice(nameEnd)) || tagStack.length >= 512)
+        throw new Error('Invalid Geometry Dash save file.');
       var parent = tagStack[tagStack.length - 1];
       var isRootDict = false;
 
@@ -1858,13 +1871,9 @@ ensureTimer();
           throw new Error('Invalid Geometry Dash save file.');
         }
         var text = decoder.decode(result.value, { stream: true });
-        if (prefix.length < 1024) prefix += text.slice(0, 1024 - prefix.length);
-        tail = (tail + text).slice(-128);
         consumeXml(text);
       }
       var finalText = decoder.decode();
-      if (prefix.length < 1024) prefix += finalText.slice(0, 1024 - prefix.length);
-      tail = (tail + finalText).slice(-128);
       consumeXml(finalText);
     } catch (error) {
       throw new Error('Invalid Geometry Dash save file.');
@@ -1872,9 +1881,7 @@ ensureTimer();
       reader.releaseLock();
     }
     if (xmlBuffer.length || !rootSeen || !rootDictSeen || !rootClosed ||
-        tagStack.length || captureKey ||
-        !/^\uFEFF?\s*(?:<\?xml[^?]*\?>\s*)?<plist\b[^>]*>\s*<(?:dict|d)\b[^>]*>/i.test(prefix) ||
-        !/<\/(?:dict|d)>\s*<\/plist>\s*$/.test(tail))
+        tagStack.length || captureKey)
       throw new Error('Invalid Geometry Dash save file.');
     if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
         (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
@@ -1941,6 +1948,7 @@ ensureTimer();
     await validateSaveData(localLevels, 'CCLocalLevels.dat');
   }
   async function exportProgress() {
+    setStatus('Preparing save export…');
     var names = Object.keys(saveKeys);
     var records = await readRecords('gdwasm_saves', names.map(function (name) {
       return saveKeys[name];
@@ -1950,7 +1958,9 @@ ensureTimer();
     var totalSize = BINARY_SAVE_HEADER_SIZE + gameManager.byteLength + localLevels.byteLength;
     if (totalSize > MAX_IMPORT_SIZE)
       throw new Error('The exported save exceeds the 512 MB import limit.');
+    setStatus('Validating save files…');
     await validateExportSaveData(gameManager, localLevels);
+    setStatus('Preparing complete save archive…');
 
     var header = new ArrayBuffer(BINARY_SAVE_HEADER_SIZE);
     var headerBytes = new Uint8Array(header);
@@ -2010,48 +2020,63 @@ ensureTimer();
         ++index;
       }
     }
-    async function readSmallString() {
+    async function readJsonString(onText, maxLength) {
       await expect('"');
       var value = '';
-      var slashCode = 92;
+      var length = 0;
+      async function append(part) {
+        if (!part) return;
+        length += part.length;
+        if (length > maxLength) throw new Error('Invalid JSON file.');
+        if (onText) onText(part);
+        else value += part;
+      }
       while (await fill()) {
         var quote = chunk.indexOf('"', index);
-        var slash = chunk.indexOf(String.fromCharCode(slashCode), index);
+        var slash = chunk.indexOf('\\', index);
         var stop = quote < 0 ? chunk.length : quote;
         if (slash >= 0 && (quote < 0 || slash < quote)) stop = slash;
         var part = chunk.slice(index, stop);
         for (var i = 0; i < part.length; ++i) {
           if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
         }
-        value += part;
-        if (value.length > 4096) throw new Error('Invalid JSON file.');
+        await append(part);
         index = stop;
-        if (slash >= 0 && (quote < 0 || slash < quote))
-          throw new Error('Invalid JSON file.');
         if (quote >= 0) {
           ++index;
           return value;
         }
-      }
-      throw new Error('Invalid JSON file.');
-    }
-    async function readBase64String(consumer) {
-      await expect('"');
-      while (await fill()) {
-        var quote = chunk.indexOf('"', index);
-        var slash = chunk.indexOf(String.fromCharCode(92), index);
-        var stop = quote < 0 ? chunk.length : quote;
-        if (slash >= 0 && (quote < 0 || slash < quote)) stop = slash;
-        if (stop > index) consumer.write(chunk.slice(index, stop));
-        index = stop;
-        if (slash >= 0 && (quote < 0 || slash < quote))
-          throw new Error('Invalid Base64.');
-        if (quote >= 0) {
+        if (slash >= 0) {
           ++index;
-          return consumer.finish();
+          var escape = await read();
+          var escaped = {
+            '"': '"', '\\': '\\', '/': '/',
+            b: '\b', f: '\f', n: '\n', r: '\r', t: '\t'
+          };
+          if (Object.prototype.hasOwnProperty.call(escaped, escape)) {
+            await append(escaped[escape]);
+          } else if (escape === 'u') {
+            var hex = '';
+            for (var j = 0; j < 4; ++j) {
+              var digit = await read();
+              if (digit === null || !/[0-9a-fA-F]/.test(digit))
+                throw new Error('Invalid JSON file.');
+              hex += digit;
+            }
+            await append(String.fromCharCode(parseInt(hex, 16)));
+          } else {
+            throw new Error('Invalid JSON file.');
+          }
         }
       }
       throw new Error('Invalid JSON file.');
+    }
+    async function readSmallString() {
+      return readJsonString(null, 4096);
+    }
+    async function readBase64String(consumer) {
+      await readJsonString(function (part) { consumer.write(part); }, Infinity);
+      return consumer.finish();
     }
     async function readPrimitive() {
       var value = '';
@@ -2318,6 +2343,7 @@ ensureTimer();
     location.reload();
   }
   async function importProgress(file) {
+    if (busy) return;
     if (!file || !Number.isFinite(file.size)) {
       setStatus('Invalid import file.', true);
       return;
@@ -2326,27 +2352,35 @@ ensureTimer();
       setStatus('Import file exceeds the 512 MB limit.', true);
       return;
     }
-    var decoded;
-    try { decoded = await parseImport(file); }
-    catch (error) {
-      var validationErrors = [
-        'Unsupported save format.', 'Invalid save files.',
-        'Invalid JSON file.', 'Invalid Base64.',
-        'Invalid Geometry Dash save file.',
-        'Save validation is not supported by this browser.'
-      ];
-      setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
-        'Invalid or incompatible file.', true);
-      return;
-    }
-    if (!confirm('Import this progress? Current data will be replaced.')) return;
     setBusy(true);
+    var savesPaused = false;
+    var reloading = false;
     try {
+      setStatus('Validating save file…');
+      var decoded;
+      try {
+        decoded = await parseImport(file);
+      } catch (error) {
+        var validationErrors = [
+          'Unsupported save format.', 'Invalid save files.',
+          'Invalid JSON file.', 'Invalid Base64.',
+          'Invalid Geometry Dash save file.',
+          'Save validation is not supported by this browser.'
+        ];
+        setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
+          'Invalid or incompatible file.', true);
+        return;
+      }
+      if (!confirm('Import this progress? Current data will be replaced.')) return;
+
+      setStatus('Preparing save recovery…');
       await pauseSaves();
+      savesPaused = true;
       var saveKeysList = Object.keys(saveKeys).map(function (name) {
         return saveKeys[name];
       });
       var oldSaves = await readRecords('gdwasm_saves', saveKeysList);
+      var oldBackups = await readRecords('gdwasm_backup', backupKeys);
       var newSaves = {};
       var newBackups = {};
       var saveNames = Object.keys(saveKeys);
@@ -2358,50 +2392,37 @@ ensureTimer();
           bytes: bytes.buffer,
           ts: Date.now()
         };
-
-        var liveSave = oldSaves[saveKeys[name]];
-        var liveBytes = liveSave != null ? asBytes(liveSave) : null;
-        var liveIsDifferent = liveBytes && liveBytes.byteLength > 0 &&
-          liveBytes.byteLength !== bytes.byteLength;
-        if (liveBytes && liveBytes.byteLength === bytes.byteLength) {
-          liveIsDifferent = false;
-          for (var j = 0; j < bytes.length; ++j) {
-            if (liveBytes[j] !== bytes[j]) {
-              liveIsDifferent = true;
-              break;
-            }
-          }
-        }
-        var backupRecords = {};
-        if (!liveIsDifferent) {
-          backupRecords = await readRecords('gdwasm_backup', [
-            'cur:' + name, 'prev:' + name
-          ]);
-        }
         newBackups['prev:' + name] = selectPreviousBackup(
-          liveSave,
-          backupRecords['cur:' + name],
-          backupRecords['prev:' + name],
+          oldSaves[saveKeys[name]],
+          oldBackups['cur:' + name],
+          oldBackups['prev:' + name],
           bytes
         );
       }
+
+      setStatus('Writing imported progress…');
       try {
         await writeRecords('gdwasm_saves', newSaves);
         await writeRecords('gdwasm_backup', newBackups);
       } catch (error) {
         try {
           await writeRecords('gdwasm_saves', oldSaves);
+          await writeRecords('gdwasm_backup', oldBackups);
         } catch (rollbackError) {
-          throw new Error('Could not complete the import.');
+          throw new Error('Could not restore the previous saves and backups.');
         }
         throw error;
       }
+      reloading = true;
       reloadWithoutSaving();
     } catch (error) {
-      try { resumeSaves(); }
-      catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
-      setBusy(false);
+      if (savesPaused) {
+        try { resumeSaves(); }
+        catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      }
       setStatus('Could not import progress.', true);
+    } finally {
+      if (!reloading) setBusy(false);
     }
   }
   async function resetProgress() {

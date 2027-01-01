@@ -39,15 +39,20 @@ async function makeSave(xml) {
 const managerXml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
 const levelsXml = '<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>';
 
-test('streaming Base64 decoder handles multi-megabyte values without a giant string', () => {
-  const encoded = 'A'.repeat(6 * 1024 * 1024);
-  const output = new Uint8Array(4.5 * 1024 * 1024);
+test('streaming Base64 decoder preserves all bytes across multi-megabyte chunks', () => {
+  const original = new Uint8Array(4.5 * 1024 * 1024);
+  for (let i = 0; i < original.length; i++)
+    original[i] = (i * 73 + Math.floor(i / 251) * 19) & 255;
+  let binary = '';
+  for (let offset = 0; offset < original.length; offset += 0x8000)
+    binary += String.fromCharCode(...original.subarray(offset, offset + 0x8000));
+  const encoded = btoa(binary);
+  const output = new Uint8Array(original.length);
   const consumer = api.createLegacyBase64Consumer(output);
   for (let offset = 0; offset < encoded.length; offset += 32768)
     consumer.write(encoded.slice(offset, offset + 32768));
   consumer.finish();
-  assert.equal(output.byteLength, 4.5 * 1024 * 1024);
-  assert.equal(output[0], 0);
+  assert.deepEqual(output, original);
 });
 
 test('streaming Base64 decoder rejects malformed characters and padding', () => {
@@ -77,6 +82,22 @@ test('stream validator accepts abbreviated plist tags', async () => {
   const levels = await makeSave('<plist><d><k>LLM_01</k><d></d></d></plist>');
   await api.validateSaveData(manager, 'CCGameManager.dat');
   await api.validateSaveData(levels, 'CCLocalLevels.dat');
+});
+
+test('stream validator accepts long leading and trailing whitespace', async () => {
+  const manager = await makeSave(' '.repeat(2048) + managerXml + ' '.repeat(2048));
+  const levels = await makeSave(' '.repeat(2048) + levelsXml + ' '.repeat(2048));
+  await api.validateSaveData(manager, 'CCGameManager.dat');
+  await api.validateSaveData(levels, 'CCLocalLevels.dat');
+});
+
+test('stream validator rejects excessive plist nesting', async () => {
+  const nested = '<plist><dict><key>playerUDID</key><string>x</string><key>deep</key>' +
+    '<array>'.repeat(520) + '<string>x</string>' + '</array>'.repeat(520) +
+    '</dict></plist>';
+  const bytes = await makeSave(nested);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
 });
 
 test('stream validator rejects truncated plist data and mismatched save types', async () => {

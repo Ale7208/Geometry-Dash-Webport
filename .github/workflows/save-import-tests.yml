@@ -12,12 +12,19 @@ on:
       - "tests/save-import.test.mjs"
       - ".github/workflows/save-import-tests.yml"
 
+permissions:
+  contents: read
+
 jobs:
   save-import-tests:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
