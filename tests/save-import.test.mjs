@@ -115,6 +115,18 @@ test('stream validator rejects undefined XML entities but accepts predefined ent
   await assert.doesNotReject(api.validateSaveData(valid, 'CCGameManager.dat'));
 });
 
+
+test('stream validator rejects literal XML control characters and accepts supplementary Unicode', async () => {
+  const invalidText = await makeSave('<plist><dict><key>playerUDID</key><string>user\u0000id</string></dict></plist>');
+  const invalidAttribute = await makeSave('<plist version="1.0\u0001"><dict><key>playerUDID</key><string>x</string></dict></plist>');
+  const validUnicode = await makeSave('<plist><dict><key>playerUDID</key><string>user😀id</string></dict></plist>');
+  await assert.rejects(api.validateSaveData(invalidText, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(invalidAttribute, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+  await assert.doesNotReject(api.validateSaveData(validUnicode, 'CCGameManager.dat'));
+});
+
 test('legacy JSON import decodes escaped application names, filenames and Base64 slashes', async () => {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let seed = 1234567;
