@@ -1690,6 +1690,22 @@ ensureTimer();
     var hasLocalLevelsMarker = false;
     var decompressedBytes = 0;
 
+    function isValidXmlCodePoint(codePoint) {
+      return codePoint === 9 || codePoint === 10 || codePoint === 13 ||
+        (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+        (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+        (codePoint >= 0x10000 && codePoint <= 0x10ffff);
+    }
+
+    function validateXmlCharacters(value) {
+      for (var i = 0; i < value.length; ++i) {
+        var codePoint = value.codePointAt(i);
+        if (!isValidXmlCodePoint(codePoint))
+          throw new Error('Invalid Geometry Dash save file.');
+        if (codePoint > 0xffff) ++i;
+      }
+    }
+
     function validateXmlEntities(value) {
       for (var i = 0; i < value.length; ++i) {
         var character = value.charAt(i);
@@ -1699,11 +1715,7 @@ ensureTimer();
             continue;
           }
           var literalCodePoint = value.codePointAt(i);
-          if (!(literalCodePoint === 9 || literalCodePoint === 10 ||
-                literalCodePoint === 13 ||
-                (literalCodePoint >= 0x20 && literalCodePoint <= 0xd7ff) ||
-                (literalCodePoint >= 0xe000 && literalCodePoint <= 0xfffd) ||
-                (literalCodePoint >= 0x10000 && literalCodePoint <= 0x10ffff)))
+          if (!isValidXmlCodePoint(literalCodePoint))
             throw new Error('Invalid Geometry Dash save file.');
           if (literalCodePoint > 0xffff) ++i;
           continue;
@@ -1720,10 +1732,7 @@ ensureTimer();
             codePoint = Number(entity.slice(1));
           else if (/^#x[0-9a-fA-F]+$/.test(entity))
             codePoint = Number.parseInt(entity.slice(2), 16);
-          if (!(codePoint === 9 || codePoint === 10 || codePoint === 13 ||
-                (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
-                (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
-                (codePoint >= 0x10000 && codePoint <= 0x10ffff)))
+          if (!isValidXmlCodePoint(codePoint))
             throw new Error('Invalid Geometry Dash save file.');
         }
         pendingEntity = '';
@@ -1897,12 +1906,17 @@ ensureTimer();
         if (xmlBuffer.startsWith('<!--', position)) {
           var commentEnd = xmlBuffer.indexOf('-->', position + 4);
           if (commentEnd < 0) break;
+          var commentText = xmlBuffer.slice(position + 4, commentEnd);
+          validateXmlCharacters(commentText);
+          if (commentText.indexOf('--') >= 0)
+            throw new Error('Invalid Geometry Dash save file.');
           position = commentEnd + 3;
           continue;
         }
         if (xmlBuffer.startsWith('<?', position)) {
           var instructionEnd = xmlBuffer.indexOf('?>', position + 2);
           if (instructionEnd < 0) break;
+          validateXmlCharacters(xmlBuffer.slice(position + 2, instructionEnd));
           position = instructionEnd + 2;
           continue;
         }
