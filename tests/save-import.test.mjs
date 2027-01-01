@@ -131,7 +131,7 @@ test('legacy JSON import decodes escaped application names, filenames and Base64
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let seed = 1234567;
   let noise = '';
-  for (let i = 0; i < 8192; ++i) {
+  for (let i = 0; i < 8 * 1024 * 1024; ++i) {
     seed = (seed * 16807) % 2147483647;
     noise += alphabet[seed % alphabet.length];
   }
@@ -144,6 +144,8 @@ test('legacy JSON import decodes escaped application names, filenames and Base64
     return btoa(binary);
   };
   const managerBase64 = encode(manager);
+  assert.ok(managerBase64.length > 6 * 1024 * 1024,
+    'legacy save fixture must exceed six MiB of Base64');
   assert.ok(managerBase64.includes('/'), 'fixture must include a Base64 slash');
   let payload = JSON.stringify({
     app: 'GeometryDashWebport',
