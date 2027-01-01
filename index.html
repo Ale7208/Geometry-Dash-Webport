@@ -1771,6 +1771,83 @@ ensureTimer();
         name === 't' || name === 'f';
     }
 
+    function validateTagAttributes(attrText) {
+      var i = 0;
+      var len = attrText.length;
+      var inSingleQuote = false;
+      var inDoubleQuote = false;
+      var attrNameStart = -1;
+      var afterEquals = false;
+      var afterValue = false;
+
+      while (i < len) {
+        var ch = attrText.charAt(i);
+
+        if (inSingleQuote) {
+          if (ch === "'") {
+            inSingleQuote = false;
+            afterEquals = false;
+            afterValue = true;
+          }
+        } else if (inDoubleQuote) {
+          if (ch === '"') {
+            inDoubleQuote = false;
+            afterEquals = false;
+            afterValue = true;
+          }
+        } else {
+          if (ch === '>' || ch === '<')
+            return false;
+          if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+            if (attrNameStart >= 0)
+              return false;
+            if (afterEquals)
+              return false;
+            attrNameStart = -1;
+            afterValue = false;
+          } else if (ch === '=') {
+            if (attrNameStart < 0 || afterEquals || afterValue)
+              return false;
+            var attrName = attrText.slice(attrNameStart, i);
+            if (!/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(attrName))
+              return false;
+            attrNameStart = -1;
+            afterEquals = true;
+            afterValue = false;
+          } else if (ch === '"') {
+            if (attrNameStart >= 0 || !afterEquals || afterValue)
+              return false;
+            inDoubleQuote = true;
+            afterEquals = false;
+          } else if (ch === "'") {
+            if (attrNameStart >= 0 || !afterEquals || afterValue)
+              return false;
+            inSingleQuote = true;
+            afterEquals = false;
+          } else {
+            if (afterEquals || afterValue)
+              return false;
+            if (attrNameStart < 0) {
+              if (!/^[A-Za-z_:]$/.test(ch))
+                return false;
+              attrNameStart = i;
+            } else {
+              if (!/^[A-Za-z0-9_:.-]$/.test(ch))
+                return false;
+            }
+          }
+        }
+        ++i;
+      }
+      if (inSingleQuote || inDoubleQuote)
+        return false;
+      if (attrNameStart >= 0)
+        return false;
+      if (afterEquals)
+        return false;
+      return true;
+    }
+
     function consumeTag(tag) {
       validateXmlCharacters(tag);
       if (pendingEntity)
@@ -1825,9 +1902,10 @@ ensureTimer();
       var name = tagBody.slice(0, nameEnd);
       if (!name || !/^[A-Za-z_][A-Za-z0-9_:.-]*$/.test(name) ||
           (nameEnd < tagBody.length && !/\s/.test(tagBody.charAt(nameEnd))) ||
-          /[<>]/.test(tagBody.slice(nameEnd)) || tagStack.length >= 512)
+          tagStack.length >= 512)
         throw new Error('Invalid Geometry Dash save file.');
-      validateXmlEntities(tagBody.slice(nameEnd));
+      if (!validateTagAttributes(tagBody.slice(nameEnd)))
+        throw new Error('Invalid Geometry Dash save file.');
       if (pendingEntity)
         throw new Error('Invalid Geometry Dash save file.');
       var parent = tagStack[tagStack.length - 1];
@@ -1891,6 +1969,24 @@ ensureTimer();
       }
     }
 
+    function findTagEnd(buffer, start) {
+      var inSingleQuote = false;
+      var inDoubleQuote = false;
+      for (var i = start; i < buffer.length; ++i) {
+        var ch = buffer.charAt(i);
+        if (inSingleQuote) {
+          if (ch === "'") inSingleQuote = false;
+        } else if (inDoubleQuote) {
+          if (ch === '"') inDoubleQuote = false;
+        } else {
+          if (ch === '"') inDoubleQuote = true;
+          else if (ch === "'") inSingleQuote = true;
+          else if (ch === '>') return i;
+        }
+      }
+      return -1;
+    }
+
     function consumeXml(value) {
       xmlBuffer += value;
       var position = 0;
@@ -1922,7 +2018,7 @@ ensureTimer();
           position = instructionEnd + 2;
           continue;
         }
-        var tagEnd = xmlBuffer.indexOf('>', position + 1);
+        var tagEnd = findTagEnd(xmlBuffer, position + 1);
         if (tagEnd < 0) break;
         consumeTag(xmlBuffer.slice(position, tagEnd + 1));
         position = tagEnd + 1;
@@ -2110,42 +2206,55 @@ ensureTimer();
         if (onText) onText(part);
         else value += part;
       }
+      var escaped = {
+        '"': '"', '\\': '\\', '/': '/',
+        b: '\b', f: '\f', n: '\n', r: '\r', t: '\t'
+      };
       while (await fill()) {
-        var quote = chunk.indexOf('"', index);
-        var slash = chunk.indexOf('\\', index);
-        var stop = quote < 0 ? chunk.length : quote;
-        if (slash >= 0 && (quote < 0 || slash < quote)) stop = slash;
-        var part = chunk.slice(index, stop);
-        for (var i = 0; i < part.length; ++i) {
-          if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
-        }
-        await append(part);
-        index = stop;
-        if (quote >= 0 && stop === quote) {
-          ++index;
-          return value;
-        }
-        if (slash >= 0) {
-          ++index;
-          var escape = await read();
-          var escaped = {
-            '"': '"', '\\': '\\', '/': '/',
-            b: '\b', f: '\f', n: '\n', r: '\r', t: '\t'
-          };
-          if (Object.prototype.hasOwnProperty.call(escaped, escape)) {
-            await append(escaped[escape]);
-          } else if (escape === 'u') {
-            var hex = '';
-            for (var j = 0; j < 4; ++j) {
-              var digit = await read();
-              if (digit === null || !/[0-9a-fA-F]/.test(digit))
-                throw new Error('Invalid JSON file.');
-              hex += digit;
+        var chunkLen = chunk.length;
+        var partStart = index;
+        while (index < chunkLen) {
+          var code = chunk.charCodeAt(index);
+          if (code === 0x22) {
+            var part = chunk.slice(partStart, index);
+            for (var i = 0; i < part.length; ++i) {
+              if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
             }
-            await append(String.fromCharCode(Number.parseInt(hex, 16)));
-          } else {
-            throw new Error('Invalid JSON file.');
+            await append(part);
+            ++index;
+            return value;
           }
+          if (code === 0x5c) {
+            var part = chunk.slice(partStart, index);
+            for (var i = 0; i < part.length; ++i) {
+              if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
+            }
+            await append(part);
+            ++index;
+            var escape = await read();
+            if (Object.prototype.hasOwnProperty.call(escaped, escape)) {
+              await append(escaped[escape]);
+            } else if (escape === 'u') {
+              var hex = '';
+              for (var j = 0; j < 4; ++j) {
+                var digit = await read();
+                if (digit === null || !/[0-9a-fA-F]/.test(digit))
+                  throw new Error('Invalid JSON file.');
+                hex += digit;
+              }
+              await append(String.fromCharCode(Number.parseInt(hex, 16)));
+            } else {
+              throw new Error('Invalid JSON file.');
+            }
+            partStart = index;
+            continue;
+          }
+          if (code < 0x20) throw new Error('Invalid JSON file.');
+          ++index;
+        }
+        if (partStart < index) {
+          var part = chunk.slice(partStart, index);
+          await append(part);
         }
       }
       throw new Error('Invalid JSON file.');
@@ -2171,7 +2280,7 @@ ensureTimer();
     return {
       peek: peek, read: read, expect: expect, skipWhitespace: skipWhitespace,
       readSmallString: readSmallString, readBase64String: readBase64String,
-      readPrimitive: readPrimitive
+      readPrimitive: readPrimitive, readJsonString: readJsonString
     };
   }
 

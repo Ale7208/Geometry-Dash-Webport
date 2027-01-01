@@ -20,7 +20,7 @@ const context = vm.createContext({
 });
 vm.runInContext(
   html.slice(helpersStart, importEnd) +
-  '\nthis.saveImportApi = { asBytes, createLegacyBase64Consumer, validateSaveData, validateExportSaveData, parseImport, parseBinaryImport, selectPreviousBackup, exportProgress };',
+  '\nthis.saveImportApi = { asBytes, createLegacyBase64Consumer, createLegacyImportCursor, validateSaveData, validateExportSaveData, parseImport, parseBinaryImport, selectPreviousBackup, exportProgress };',
   context
 );
 const api = context.saveImportApi;
@@ -402,4 +402,171 @@ test('backup rotation prefers a distinct live save and avoids duplicate backups'
     api.selectPreviousBackup(new Uint8Array(0), currentBackup, previousBackup, imported),
     currentBackup
   );
+});
+
+// --- Regression tests for JSON parser performance (Finding 1) ---
+
+test('readJsonString handles thousands of escaped slashes in a single chunk', async () => {
+  const json = '"' + '\\/'.repeat(5000) + '"';
+  const blob = new Blob([json]);
+  context.LEGACY_READ_CHUNK_SIZE = json.length + 100;
+  const cursor = api.createLegacyImportCursor(blob);
+  const result = await cursor.readJsonString(null, 20000);
+  assert.equal(result, '/'.repeat(5000));
+});
+
+test('readJsonString handles escapes distributed across multiple chunks', async () => {
+  const json = '"' + '\\/'.repeat(1000) + '"';
+  const chunkSize = 50;
+  const blob = new Blob([json]);
+  context.LEGACY_READ_CHUNK_SIZE = chunkSize;
+  const cursor = api.createLegacyImportCursor(blob);
+  const result = await cursor.readJsonString(null, 5000);
+  assert.equal(result, '/'.repeat(1000));
+});
+
+test('readJsonString handles escapes split exactly at chunk boundaries', async () => {
+  const json = '"abc\\/def"';
+  const blob = new Blob([json]);
+  context.LEGACY_READ_CHUNK_SIZE = 5; // Split at "abc\" then "/" then "def"
+  const cursor = api.createLegacyImportCursor(blob);
+  const result = await cursor.readJsonString(null, 20);
+  assert.equal(result, 'abc/def');
+});
+
+test('readJsonString rejects malformed escape sequences', async () => {
+  const blob = new Blob(['"\\x"']);
+  context.LEGACY_READ_CHUNK_SIZE = 100;
+  const cursor = api.createLegacyImportCursor(blob);
+  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+});
+
+test('readJsonString rejects unterminated strings', async () => {
+  const blob = new Blob(['"unterminated']);
+  context.LEGACY_READ_CHUNK_SIZE = 100;
+  const cursor = api.createLegacyImportCursor(blob);
+  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+});
+
+test('readJsonString rejects control characters in strings', async () => {
+  const blob = new Blob(['"has\ttab"']);
+  context.LEGACY_READ_CHUNK_SIZE = 100;
+  const cursor = api.createLegacyImportCursor(blob);
+  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+});
+
+test('readJsonString correctly decodes valid legacy save files with many escapes', async () => {
+  const manager = await makeSave(managerXml);
+  const levels = await makeSave(levelsXml);
+  const encode = bytes => {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  };
+  const managerBase64 = encode(manager);
+  let payload = JSON.stringify({
+    app: 'GeometryDashWebport',
+    version: 1,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    files: {
+      'CCGameManager.dat': managerBase64,
+      'CCLocalLevels.dat': encode(levels)
+    }
+  });
+  payload = payload
+    .replace('"app":"GeometryDashWebport"', '"app":"GeometryDash\\u0057ebport"')
+    .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
+    .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
+    .split(managerBase64).join(managerBase64.split('/').join('\\/'));
+  context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+  const imported = await api.parseImport(new Blob([payload]));
+  assert.deepEqual(imported['CCGameManager.dat'], manager);
+  assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+});
+
+// --- Regression tests for XML attribute validation (Finding 2) ---
+
+test('stream validator accepts valid quoted attributes in plist tag', async () => {
+  const xml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts single-quoted attributes', async () => {
+  const xml = '<plist version=\'1.0\'><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator rejects missing attribute values', async () => {
+  const xml = '<plist version="1.0"><dict version><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects unquoted attribute values', async () => {
+  const xml = '<plist version=1.0><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects missing closing quotes', async () => {
+  const xml = '<plist version="1.0><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects missing assignment operators', async () => {
+  const xml = '<plist version "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects invalid attribute separators', async () => {
+  const xml = '<plist version="1.0"encoding="utf-8"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator accepts > characters inside quoted attribute values', async () => {
+  const xml = '<plist version="1.0>"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts < characters inside quoted attribute values', async () => {
+  const xml = '<plist version="1.0<"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator rejects literal > in attributes outside quotes', async () => {
+  const xml = '<plist version="1.0" >><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects literal < in attributes outside quotes', async () => {
+  const xml = '<plist version="1.0" <<dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator accepts valid plist documents with multiple attributes', async () => {
+  const xml = '<?xml version="1.0"?><plist version="1.0" custom="value"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator rejects malformed plist documents with bad attributes', async () => {
+  const malformedCases = [
+    '<plist version=1.0><dict><key>playerUDID</key><string>test</string></dict></plist>',        // unquoted value
+    '<plist version="1.0" extra><dict><key>playerUDID</key><string>test</string></dict></plist>', // attribute without value
+    '<plist version="1.0" = "value"><dict><key>playerUDID</key><string>test</string></dict></plist>', // missing attribute name
+    '<plist version="1.0" name =><dict><key>playerUDID</key><string>test</string></dict></plist>', // invalid attribute syntax
+  ];
+  for (const xml of malformedCases) {
+    const bytes = await makeSave(xml);
+    await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  }
 });
