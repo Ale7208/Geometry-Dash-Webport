@@ -90,8 +90,8 @@ test('stream validator accepts abbreviated plist tags', async () => {
 test('stream validator accepts long leading and trailing whitespace', async () => {
   const manager = await makeSave(' '.repeat(2048) + managerXml + ' '.repeat(2048));
   const levels = await makeSave(' '.repeat(2048) + levelsXml + ' '.repeat(2048));
-  await api.validateSaveData(manager, 'CCGameManager.dat');
-  await api.validateSaveData(levels, 'CCLocalLevels.dat');
+  await assert.doesNotReject(api.validateSaveData(manager, 'CCGameManager.dat'));
+  await assert.doesNotReject(api.validateSaveData(levels, 'CCLocalLevels.dat'));
 });
 
 

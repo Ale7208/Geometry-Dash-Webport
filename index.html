@@ -1708,7 +1708,7 @@ ensureTimer();
           if (/^#[0-9]+$/.test(entity))
             codePoint = Number(entity.slice(1));
           else if (/^#x[0-9a-fA-F]+$/.test(entity))
-            codePoint = parseInt(entity.slice(2), 16);
+            codePoint = Number.parseInt(entity.slice(2), 16);
           if (!(codePoint === 9 || codePoint === 10 || codePoint === 13 ||
                 (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
                 (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
@@ -2107,7 +2107,7 @@ ensureTimer();
                 throw new Error('Invalid JSON file.');
               hex += digit;
             }
-            await append(String.fromCharCode(parseInt(hex, 16)));
+            await append(String.fromCharCode(Number.parseInt(hex, 16)));
           } else {
             throw new Error('Invalid JSON file.');
           }
@@ -2616,7 +2616,7 @@ ensureTimer();
   var maxJobs = 2;
   try {
     var q = new URLSearchParams(location.search).get('jobs');
-    if (q) { var n = parseInt(q, 10); if (n >= 1 && n <= 8) maxJobs = n; }
+    if (q) { var n = Number.parseInt(q, 10); if (n >= 1 && n <= 8) maxJobs = n; }
   } catch (e) {  }
   var activeJobs = 0, jobWaiters = [];
   function acquire() {
