@@ -1676,7 +1676,7 @@ ensureTimer();
     } catch (error) {
       throw new Error('Invalid Geometry Dash save file.');
     }
-    var decoder = new TextDecoder();
+    var decoder = new TextDecoder('utf-8', { fatal: true });
     var xmlBuffer = '';
     var tagStack = [];
     var rootSeen = false;
@@ -1685,19 +1685,58 @@ ensureTimer();
     var captureKey = null;
     var captureKeyFrame = null;
     var keyText = '';
+    var pendingEntity = '';
     var hasGameManagerMarker = false;
     var hasLocalLevelsMarker = false;
     var decompressedBytes = 0;
 
+    function validateXmlEntities(value) {
+      for (var i = 0; i < value.length; ++i) {
+        var character = value.charAt(i);
+        if (!pendingEntity) {
+          if (character === '&') pendingEntity = '&';
+          continue;
+        }
+        if (character === '&' || pendingEntity.length >= 16)
+          throw new Error('Invalid Geometry Dash save file.');
+        pendingEntity += character;
+        if (character !== ';') continue;
+        var entity = pendingEntity.slice(1, -1);
+        if (entity !== 'amp' && entity !== 'lt' && entity !== 'gt' &&
+            entity !== 'apos' && entity !== 'quot') {
+          var codePoint = -1;
+          if (/^#[0-9]+$/.test(entity))
+            codePoint = Number(entity.slice(1));
+          else if (/^#x[0-9a-fA-F]+$/.test(entity))
+            codePoint = parseInt(entity.slice(2), 16);
+          if (!(codePoint === 9 || codePoint === 10 || codePoint === 13 ||
+                (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+                (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+                (codePoint >= 0x10000 && codePoint <= 0x10ffff)))
+            throw new Error('Invalid Geometry Dash save file.');
+        }
+        pendingEntity = '';
+      }
+    }
+
     function consumeText(value) {
       if (!value) return;
+      validateXmlEntities(value);
       if (captureKey) {
         keyText += value;
         if (keyText.length > 128)
           throw new Error('Invalid Geometry Dash save file.');
-      } else if (!tagStack.length && value.trim()) {
-        throw new Error('Invalid Geometry Dash save file.');
+        return;
       }
+      var current = tagStack[tagStack.length - 1];
+      var textAllowed = current && (
+        current.name === 'string' || current.name === 's' ||
+        current.name === 'integer' || current.name === 'i' ||
+        current.name === 'real' || current.name === 'r' ||
+        current.name === 'data' || current.name === 'date'
+      );
+      if (value.trim() && !textAllowed)
+        throw new Error('Invalid Geometry Dash save file.');
     }
 
     function isPlistValueTag(name) {
@@ -1712,6 +1751,8 @@ ensureTimer();
     }
 
     function consumeTag(tag) {
+      if (pendingEntity)
+        throw new Error('Invalid Geometry Dash save file.');
       if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
       if (tag.startsWith('<!'))
         throw new Error('Invalid Geometry Dash save file.');
@@ -1763,6 +1804,9 @@ ensureTimer();
       if (!name || !/^[A-Za-z_][A-Za-z0-9_:.-]*$/.test(name) ||
           (nameEnd < tagBody.length && !/\s/.test(tagBody.charAt(nameEnd))) ||
           /[<>]/.test(tagBody.slice(nameEnd)) || tagStack.length >= 512)
+        throw new Error('Invalid Geometry Dash save file.');
+      validateXmlEntities(tagBody.slice(nameEnd));
+      if (pendingEntity)
         throw new Error('Invalid Geometry Dash save file.');
       var parent = tagStack[tagStack.length - 1];
       var isRootDict = false;
@@ -1880,7 +1924,7 @@ ensureTimer();
     } finally {
       reader.releaseLock();
     }
-    if (xmlBuffer.length || !rootSeen || !rootDictSeen || !rootClosed ||
+    if (xmlBuffer.length || pendingEntity || !rootSeen || !rootDictSeen || !rootClosed ||
         tagStack.length || captureKey)
       throw new Error('Invalid Geometry Dash save file.');
     if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
@@ -2042,7 +2086,7 @@ ensureTimer();
         }
         await append(part);
         index = stop;
-        if (quote >= 0) {
+        if (quote >= 0 && stop === quote) {
           ++index;
           return value;
         }
@@ -2413,8 +2457,8 @@ ensureTimer();
         }
         throw error;
       }
-      reloading = true;
       reloadWithoutSaving();
+      reloading = true;
     } catch (error) {
       if (savesPaused) {
         try { resumeSaves(); }
