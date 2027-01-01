@@ -124,6 +124,16 @@ test('stream validator rejects literal XML control characters and accepts supple
   await assert.doesNotReject(api.validateSaveData(validUnicode, 'CCGameManager.dat'));
 });
 
+
+test('stream validator rejects forbidden XML characters inside comments and processing instructions', async () => {
+  const invalidComment = await makeSave('<plist><!--bad\u0000comment--><dict><key>playerUDID</key><string>x</string></dict></plist>');
+  const invalidInstruction = await makeSave('<?custom bad\u0001instruction?><plist><dict><key>playerUDID</key><string>x</string></dict></plist>');
+  await assert.rejects(api.validateSaveData(invalidComment, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+  await assert.rejects(api.validateSaveData(invalidInstruction, 'CCGameManager.dat'),
+    /Invalid Geometry Dash save file/);
+});
+
 test('legacy JSON import decodes escaped application names, filenames and Base64 slashes', async () => {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let seed = 1234567;
