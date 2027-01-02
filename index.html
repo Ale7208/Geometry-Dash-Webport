@@ -1683,10 +1683,16 @@ ensureTimer();
     var rootSeen = false;
     var rootDictSeen = false;
     var rootClosed = false;
+    var xmlDeclarationAllowed = true;
     var captureKey = null;
     var captureKeyFrame = null;
     var keyText = '';
     var pendingEntity = '';
+    var pendingEntityNumeric = false;
+    var pendingEntityHex = false;
+    var pendingEntityDigits = 0;
+    var pendingEntityValue = 0;
+    var pendingEntityInvalid = false;
     var hasGameManagerMarker = false;
     var hasLocalLevelsMarker = false;
     var decompressedBytes = 0;
@@ -1730,69 +1736,101 @@ ensureTimer();
           if (literalCodePoint > 0xffff) ++i;
           continue;
         }
-        if (character === '&' || pendingEntity.length >= 16)
-          throwSaveError();
-        pendingEntity += character;
-        if (character !== ';') continue;
-        var entity = pendingEntity.slice(1, -1);
-        if (!isPredefinedEntity(entity)) {
-          var codePoint = -1;
-          if (/^#[0-9]+$/.test(entity))
-            codePoint = Number(entity.slice(1));
-          else if (/^#x[0-9a-fA-F]+$/.test(entity))
-            codePoint = Number.parseInt(entity.slice(2), 16);
-          if (!isValidXmlCodePoint(codePoint))
-            throwSaveError();
+        if (pendingEntity === '&') {
+          if (character === '#') {
+            pendingEntity = '#';
+            pendingEntityNumeric = true;
+            pendingEntityHex = false;
+            pendingEntityDigits = 0;
+            pendingEntityValue = 0;
+            pendingEntityInvalid = false;
+          } else {
+            if (!/[A-Za-z]/.test(character))
+              throwSaveError();
+            pendingEntity += character;
+          }
+          continue;
         }
-        pendingEntity = '';
+        if (pendingEntityNumeric) {
+          if (pendingEntity === '#' && character === 'x') {
+            pendingEntity = '#x';
+            pendingEntityHex = true;
+            continue;
+          }
+          if (character === ';') {
+            if (!pendingEntityDigits || pendingEntityInvalid ||
+                !isValidXmlCodePoint(pendingEntityValue))
+              throwSaveError();
+            pendingEntity = '';
+            pendingEntityNumeric = false;
+            pendingEntityHex = false;
+            pendingEntityDigits = 0;
+            pendingEntityValue = 0;
+            pendingEntityInvalid = false;
+            continue;
+          }
+          var base = pendingEntityHex ? 16 : 10;
+          var digit = pendingEntityHex ? parseInt(character, 16) :
+            (character >= '0' && character <= '9' ? character.charCodeAt(0) - 48 : -1);
+          if (digit < 0 || digit >= base)
+            throwSaveError();
+          ++pendingEntityDigits;
+          if (!pendingEntityInvalid) {
+            if (pendingEntityValue > Math.floor((0x10ffff - digit) / base))
+              pendingEntityInvalid = true;
+            else
+              pendingEntityValue = pendingEntityValue * base + digit;
+          }
+          continue;
+        }
+        if (character === ';') {
+          if (!isPredefinedEntity(pendingEntity.slice(1)))
+            throwSaveError();
+          pendingEntity = '';
+        } else {
+          if (!/[A-Za-z]/.test(character) || pendingEntity.length >= 5)
+            throwSaveError();
+          pendingEntity += character;
+        }
       }
+    }
+
+    function decodeXmlEntity(entity) {
+      if (entity === 'amp') return '&';
+      if (entity === 'lt') return '<';
+      if (entity === 'gt') return '>';
+      if (entity === 'apos') return "'";
+      if (entity === 'quot') return '"';
+      var codePoint = -1;
+      if (/^#[0-9]+$/.test(entity))
+        codePoint = Number(entity.slice(1));
+      else if (/^#x[0-9a-fA-F]+$/.test(entity))
+        codePoint = Number.parseInt(entity.slice(2), 16);
+      if (!isValidXmlCodePoint(codePoint))
+        return null;
+      return String.fromCodePoint(codePoint);
     }
 
     function decodeXmlEntities(value) {
       var result = '';
-      var i = 0;
-      var entityBuffer = '';
-      var inEntity = false;
-      while (i < value.length) {
-        var ch = value.charAt(i);
-        if (!inEntity) {
-          if (ch === '&') {
-            inEntity = true;
-            entityBuffer = '&';
-          } else {
-            result += ch;
-          }
-        } else {
-          entityBuffer += ch;
-          if (ch === ';') {
-            var entity = entityBuffer.slice(1, -1);
-            if (entity === 'amp') result += '&';
-            else if (entity === 'lt') result += '<';
-            else if (entity === 'gt') result += '>';
-            else if (entity === 'apos') result += "'";
-            else if (entity === 'quot') result += '"';
-            else if (/^#[0-9]+$/.test(entity)) {
-              var codePoint = Number(entity.slice(1));
-              if (isValidXmlCodePoint(codePoint))
-                result += String.fromCodePoint(codePoint);
-              else
-                result += entityBuffer;
-            } else if (/^#x[0-9a-fA-F]+$/.test(entity)) {
-              var codePoint = Number.parseInt(entity.slice(2), 16);
-              if (isValidXmlCodePoint(codePoint))
-                result += String.fromCodePoint(codePoint);
-              else
-                result += entityBuffer;
-            } else {
-              result += entityBuffer;
-            }
-            inEntity = false;
-            entityBuffer = '';
-          }
+      var position = 0;
+      while (position < value.length) {
+        var ampersand = value.indexOf('&', position);
+        if (ampersand < 0) {
+          result += value.slice(position);
+          break;
         }
-        ++i;
+        result += value.slice(position, ampersand);
+        var semicolon = value.indexOf(';', ampersand + 1);
+        if (semicolon < 0) {
+          result += value.slice(ampersand);
+          break;
+        }
+        var entityText = value.slice(ampersand + 1, semicolon);
+        var decoded = decodeXmlEntity(entityText);
+        result += decoded === null ? value.slice(ampersand, semicolon + 1) : decoded;
+        position = semicolon + 1;
       }
-      if (inEntity) result += entityBuffer;
       return result;
     }
 
@@ -1812,7 +1850,7 @@ ensureTimer();
         current.name === 'real' || current.name === 'r' ||
         current.name === 'data' || current.name === 'date'
       );
-      if (value.trim() && !textAllowed)
+      if (decodeXmlEntities(value).trim() && !textAllowed)
         throwSaveError();
     }
 
@@ -1837,7 +1875,6 @@ ensureTimer();
       var afterEquals = false;
       var afterValue = false;
       var attrValueStart = -1;
-      var quoteChar = '';
 
       while (i < len) {
         var ch = attrText.charAt(i);
@@ -1850,6 +1887,8 @@ ensureTimer();
             var attrValue = attrText.slice(attrValueStart, i);
             if (!validateXmlAttributeValue(attrValue))
               return false;
+            attrValueStart = -1;
+            attrValueStart = -1;
           }
         } else if (inDoubleQuote) {
           if (ch === '"') {
@@ -1901,9 +1940,10 @@ ensureTimer();
             if (afterValue)
               return false;
             if (attrNameStart < 0) {
-              if (!/^[A-Za-z_:]$/.test(ch))
+              if (currentAttrName || !/^[A-Za-z_:]$/.test(ch))
                 return false;
               attrNameStart = i;
+              attrValueStart = -1;
             } else {
               if (!/^[A-Za-z0-9_:.-]$/.test(ch))
                 return false;
@@ -1914,7 +1954,7 @@ ensureTimer();
       }
       if (inSingleQuote || inDoubleQuote)
         return false;
-      if (attrNameStart >= 0)
+      if (attrNameStart >= 0 || currentAttrName)
         return false;
       if (afterEquals)
         return false;
@@ -1922,22 +1962,14 @@ ensureTimer();
     }
 
     function validateXmlAttributeValue(value) {
-      if (!value) return true;
       for (var i = 0; i < value.length; ++i) {
         var ch = value.charAt(i);
+        if (ch === '<')
+          return false;
         if (ch === '&') {
           var semi = value.indexOf(';', i + 1);
-          if (semi < 0) return false;
-          var entity = value.slice(i + 1, semi);
-          if (!isPredefinedEntity(entity)) {
-            var codePoint = -1;
-            if (/^#[0-9]+$/.test(entity))
-              codePoint = Number(entity.slice(1));
-            else if (/^#x[0-9a-fA-F]+$/.test(entity))
-              codePoint = Number.parseInt(entity.slice(2), 16);
-            if (!isValidXmlCodePoint(codePoint))
-              return false;
-          }
+          if (semi < 0 || decodeXmlEntity(value.slice(i + 1, semi)) === null)
+            return false;
           i = semi;
         } else {
           var codePoint = value.codePointAt(i);
@@ -2094,15 +2126,19 @@ ensureTimer();
       while (position < xmlBuffer.length) {
         var opening = xmlBuffer.indexOf('<', position);
         if (opening < 0) {
+          if (position < xmlBuffer.length)
+            xmlDeclarationAllowed = false;
           consumeText(xmlBuffer.slice(position));
           position = xmlBuffer.length;
           break;
         }
         if (opening > position) {
+          xmlDeclarationAllowed = false;
           consumeText(xmlBuffer.slice(position, opening));
           position = opening;
         }
         if (xmlBuffer.startsWith('<!--', position)) {
+          xmlDeclarationAllowed = false;
           var commentEnd = xmlBuffer.indexOf('-->', position + 4);
           if (commentEnd < 0) break;
           var commentText = xmlBuffer.slice(position + 4, commentEnd);
@@ -2115,10 +2151,23 @@ ensureTimer();
         if (xmlBuffer.startsWith('<?', position)) {
           var instructionEnd = xmlBuffer.indexOf('?>', position + 2);
           if (instructionEnd < 0) break;
-          validateXmlCharacters(xmlBuffer.slice(position + 2, instructionEnd));
+          var instruction = xmlBuffer.slice(position + 2, instructionEnd);
+          var instructionMatch = /^([A-Za-z_:][A-Za-z0-9_.:-]*)(?:[\t\n\r ]+([\s\S]*))?$/.exec(instruction);
+          if (!instructionMatch)
+            throwSaveError();
+          var instructionTarget = instructionMatch[1];
+          var instructionData = instructionMatch[2] || '';
+          if (instructionTarget.toLowerCase() === 'xml') {
+            var validDeclaration = /^version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*$/.test(instructionData);
+            if (instructionTarget !== 'xml' || !xmlDeclarationAllowed || !validDeclaration)
+              throwSaveError();
+          }
+          xmlDeclarationAllowed = false;
+          validateXmlCharacters(instruction);
           position = instructionEnd + 2;
           continue;
         }
+        xmlDeclarationAllowed = false;
         var tagEnd = findTagEnd(xmlBuffer, position + 1);
         if (tagEnd < 0) break;
         consumeTag(xmlBuffer.slice(position, tagEnd + 1));
@@ -2831,20 +2880,13 @@ ensureTimer();
       var action = button.getAttribute('data-action');
       if (action === 'export') {
         setBusy(true);
-        exportProgress().then(function () { setStatus('Exported.'); })
-          .catch(function (error) {
-            var knownErrors = [
-              'A save export is already in progress.',
-              'The exported save exceeds the 512 MB import limit.',
-              'Invalid Geometry Dash save file.',
-              'A save file is missing.',
-              'URL stub not configured'
-            ];
-            var message = knownErrors.indexOf(error.message) >= 0 ? error.message :
-              (error.message || 'Could not export progress.');
-            setStatus(message, true);
-          })
-          .then(function () { setBusy(false); });
+        exportProgress().then(function () {
+          setBusy(false);
+          setStatus('Exported.');
+        }).catch(function (error) {
+          setBusy(false);
+          setStatus(error.message || 'Could not export progress.', true);
+        });
       } else if (action === 'import') {
         document.getElementById('gdMenuFile').click();
       } else if (action === 'reset') {
