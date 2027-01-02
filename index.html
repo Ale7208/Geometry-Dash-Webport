@@ -1351,7 +1351,7 @@ ensureTimer();
     if (statusTimer) clearTimeout(statusTimer);
     status.textContent = message;
     status.classList.toggle('error', !!isError);
-    if (message && !isError) {
+    if (message && !isError && !busy) {
       statusTimer = setTimeout(function () {
         status.textContent = '';
         statusTimer = null;
@@ -1598,7 +1598,7 @@ ensureTimer();
   }
   async function validateSaveData(bytes, expectedName) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 16)
-      throw new Error('Invalid Geometry Dash save file.');
+      throwSaveError();
     if (typeof DecompressionStream !== 'function' ||
         typeof ReadableStream !== 'function' || typeof TransformStream !== 'function')
       throw new Error('Save validation is not supported by this browser.');
@@ -1622,7 +1622,7 @@ ensureTimer();
       },
       transform: function (chunk, controller) {
         if (this.finished && chunk.length)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         var encoded = this.pending;
         for (var i = 0; i < chunk.length; ++i) {
           var value = chunk[i] ^ 0x0b;
@@ -1637,16 +1637,16 @@ ensureTimer();
         }
         var complete = encoded.slice(0, completeLength);
         if (!/^[A-Za-z0-9+/]*={0,2}$/.test(complete))
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         this.pending = encoded.slice(completeLength);
         if (complete.indexOf('=') >= 0) {
           if (this.pending.length)
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           this.finished = true;
         }
         var binary;
         try { binary = atob(complete); }
-        catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
+        catch (error) { throwSaveError(); }
         var output = new Uint8Array(binary.length);
         for (var j = 0; j < binary.length; ++j)
           output[j] = binary.charCodeAt(j);
@@ -1655,14 +1655,14 @@ ensureTimer();
       flush: function (controller) {
         if (!this.pending.length) return;
         if (this.finished || this.pending.length === 1)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         var finalChunk = this.pending +
           '='.repeat((4 - this.pending.length % 4) % 4);
         if (!/^[A-Za-z0-9+/]*={0,2}$/.test(finalChunk))
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         var binary;
         try { binary = atob(finalChunk); }
-        catch (error) { throw new Error('Invalid Geometry Dash save file.'); }
+        catch (error) { throwSaveError(); }
         var output = new Uint8Array(binary.length);
         for (var k = 0; k < binary.length; ++k)
           output[k] = binary.charCodeAt(k);
@@ -1675,7 +1675,7 @@ ensureTimer();
       reader = source.pipeThrough(base64Decoder)
         .pipeThrough(new DecompressionStream('gzip')).getReader();
     } catch (error) {
-      throw new Error('Invalid Geometry Dash save file.');
+      throwSaveError();
     }
     var decoder = new TextDecoder('utf-8', { fatal: true });
     var xmlBuffer = '';
@@ -1691,6 +1691,15 @@ ensureTimer();
     var hasLocalLevelsMarker = false;
     var decompressedBytes = 0;
 
+    function throwSaveError() {
+      throw new Error('Invalid Geometry Dash save file.');
+    }
+
+    function isPredefinedEntity(entity) {
+      return entity === 'amp' || entity === 'lt' || entity === 'gt' ||
+             entity === 'apos' || entity === 'quot';
+    }
+
     function isValidXmlCodePoint(codePoint) {
       return codePoint === 9 || codePoint === 10 || codePoint === 13 ||
         (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
@@ -1702,7 +1711,7 @@ ensureTimer();
       for (var i = 0; i < value.length; ++i) {
         var codePoint = value.codePointAt(i);
         if (!isValidXmlCodePoint(codePoint))
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         if (codePoint > 0xffff) ++i;
       }
     }
@@ -1717,27 +1726,74 @@ ensureTimer();
           }
           var literalCodePoint = value.codePointAt(i);
           if (!isValidXmlCodePoint(literalCodePoint))
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           if (literalCodePoint > 0xffff) ++i;
           continue;
         }
         if (character === '&' || pendingEntity.length >= 16)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         pendingEntity += character;
         if (character !== ';') continue;
         var entity = pendingEntity.slice(1, -1);
-        if (entity !== 'amp' && entity !== 'lt' && entity !== 'gt' &&
-            entity !== 'apos' && entity !== 'quot') {
+        if (!isPredefinedEntity(entity)) {
           var codePoint = -1;
           if (/^#[0-9]+$/.test(entity))
             codePoint = Number(entity.slice(1));
           else if (/^#x[0-9a-fA-F]+$/.test(entity))
             codePoint = Number.parseInt(entity.slice(2), 16);
           if (!isValidXmlCodePoint(codePoint))
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
         }
         pendingEntity = '';
       }
+    }
+
+    function decodeXmlEntities(value) {
+      var result = '';
+      var i = 0;
+      var entityBuffer = '';
+      var inEntity = false;
+      while (i < value.length) {
+        var ch = value.charAt(i);
+        if (!inEntity) {
+          if (ch === '&') {
+            inEntity = true;
+            entityBuffer = '&';
+          } else {
+            result += ch;
+          }
+        } else {
+          entityBuffer += ch;
+          if (ch === ';') {
+            var entity = entityBuffer.slice(1, -1);
+            if (entity === 'amp') result += '&';
+            else if (entity === 'lt') result += '<';
+            else if (entity === 'gt') result += '>';
+            else if (entity === 'apos') result += "'";
+            else if (entity === 'quot') result += '"';
+            else if (/^#[0-9]+$/.test(entity)) {
+              var codePoint = Number(entity.slice(1));
+              if (isValidXmlCodePoint(codePoint))
+                result += String.fromCodePoint(codePoint);
+              else
+                result += entityBuffer;
+            } else if (/^#x[0-9a-fA-F]+$/.test(entity)) {
+              var codePoint = Number.parseInt(entity.slice(2), 16);
+              if (isValidXmlCodePoint(codePoint))
+                result += String.fromCodePoint(codePoint);
+              else
+                result += entityBuffer;
+            } else {
+              result += entityBuffer;
+            }
+            inEntity = false;
+            entityBuffer = '';
+          }
+        }
+        ++i;
+      }
+      if (inEntity) result += entityBuffer;
+      return result;
     }
 
     function consumeText(value) {
@@ -1746,7 +1802,7 @@ ensureTimer();
       if (captureKey) {
         keyText += value;
         if (keyText.length > 16 * 1024)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         return;
       }
       var current = tagStack[tagStack.length - 1];
@@ -1757,7 +1813,7 @@ ensureTimer();
         current.name === 'data' || current.name === 'date'
       );
       if (value.trim() && !textAllowed)
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
     }
 
     function isPlistValueTag(name) {
@@ -1777,8 +1833,11 @@ ensureTimer();
       var inSingleQuote = false;
       var inDoubleQuote = false;
       var attrNameStart = -1;
+      var currentAttrName = '';
       var afterEquals = false;
       var afterValue = false;
+      var attrValueStart = -1;
+      var quoteChar = '';
 
       while (i < len) {
         var ch = attrText.charAt(i);
@@ -1788,44 +1847,58 @@ ensureTimer();
             inSingleQuote = false;
             afterEquals = false;
             afterValue = true;
+            var attrValue = attrText.slice(attrValueStart, i);
+            if (!validateXmlAttributeValue(attrValue))
+              return false;
           }
         } else if (inDoubleQuote) {
           if (ch === '"') {
             inDoubleQuote = false;
             afterEquals = false;
             afterValue = true;
+            var attrValue = attrText.slice(attrValueStart, i);
+            if (!validateXmlAttributeValue(attrValue))
+              return false;
           }
         } else {
           if (ch === '>' || ch === '<')
             return false;
           if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
-            if (attrNameStart >= 0)
-              return false;
-            if (afterEquals)
-              return false;
-            attrNameStart = -1;
-            afterValue = false;
+            if (attrNameStart >= 0) {
+              // end of attribute name, save it
+              currentAttrName = attrText.slice(attrNameStart, i);
+              attrNameStart = -1;
+            } else if (afterEquals && attrValueStart < 0) {
+              // whitespace after = before quote is allowed
+            } else if (afterValue) {
+              afterValue = false;
+            }
           } else if (ch === '=') {
-            if (attrNameStart < 0 || afterEquals || afterValue)
+            var attrName = currentAttrName || (attrNameStart >= 0 ? attrText.slice(attrNameStart, i) : '');
+            if (!attrName || afterEquals || afterValue)
               return false;
-            var attrName = attrText.slice(attrNameStart, i);
             if (!/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(attrName))
               return false;
+            currentAttrName = '';
             attrNameStart = -1;
             afterEquals = true;
             afterValue = false;
-          } else if (ch === '"') {
-            if (attrNameStart >= 0 || !afterEquals || afterValue)
+          } else if (ch === '"' || ch === "'") {
+            if (!afterEquals)
               return false;
-            inDoubleQuote = true;
-            afterEquals = false;
-          } else if (ch === "'") {
-            if (attrNameStart >= 0 || !afterEquals || afterValue)
+            if (afterValue)
               return false;
-            inSingleQuote = true;
+            if (ch === '"') inDoubleQuote = true;
+            else inSingleQuote = true;
+            quoteChar = ch;
+            attrValueStart = i + 1;
             afterEquals = false;
           } else {
-            if (afterEquals || afterValue)
+            if (afterEquals && attrValueStart < 0) {
+              // attribute value must be quoted
+              return false;
+            }
+            if (afterValue)
               return false;
             if (attrNameStart < 0) {
               if (!/^[A-Za-z_:]$/.test(ch))
@@ -1848,25 +1921,53 @@ ensureTimer();
       return true;
     }
 
+    function validateXmlAttributeValue(value) {
+      if (!value) return true;
+      for (var i = 0; i < value.length; ++i) {
+        var ch = value.charAt(i);
+        if (ch === '&') {
+          var semi = value.indexOf(';', i + 1);
+          if (semi < 0) return false;
+          var entity = value.slice(i + 1, semi);
+          if (!isPredefinedEntity(entity)) {
+            var codePoint = -1;
+            if (/^#[0-9]+$/.test(entity))
+              codePoint = Number(entity.slice(1));
+            else if (/^#x[0-9a-fA-F]+$/.test(entity))
+              codePoint = Number.parseInt(entity.slice(2), 16);
+            if (!isValidXmlCodePoint(codePoint))
+              return false;
+          }
+          i = semi;
+        } else {
+          var codePoint = value.codePointAt(i);
+          if (!isValidXmlCodePoint(codePoint))
+            return false;
+          if (codePoint > 0xffff) ++i;
+        }
+      }
+      return true;
+    }
+
     function consumeTag(tag) {
       validateXmlCharacters(tag);
       if (pendingEntity)
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
       if (tag.startsWith('<!'))
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
 
       var closing = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag);
       if (closing) {
         var closingName = closing[1];
         var closingFrame = tagStack[tagStack.length - 1];
         if (!closingFrame || closingFrame.name !== closingName)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         if (captureKey) {
           if (captureKey !== closingName ||
               captureKeyFrame !== tagStack[tagStack.length - 2])
-            throw new Error('Invalid Geometry Dash save file.');
-          var key = keyText.trim();
+            throwSaveError();
+          var key = decodeXmlEntities(keyText);
           captureKeyFrame.pendingKey = key;
           captureKeyFrame.expectingKey = false;
           captureKey = null;
@@ -1874,11 +1975,11 @@ ensureTimer();
           keyText = '';
         }
         if (closingFrame.isDict && !closingFrame.expectingKey)
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         tagStack.pop();
         if (!tagStack.length) {
           if (closingName !== 'plist' || rootClosed)
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           rootClosed = true;
         }
         return;
@@ -1886,7 +1987,7 @@ ensureTimer();
 
       if (rootClosed || captureKey || tag.charAt(0) !== '<' ||
           tag.charAt(tag.length - 1) !== '>')
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       var tagBody = tag.slice(1, -1);
       var selfClosing = /\/\s*$/.test(tagBody);
       if (selfClosing) tagBody = tagBody.replace(/\/\s*$/, '');
@@ -1903,26 +2004,26 @@ ensureTimer();
       if (!name || !/^[A-Za-z_][A-Za-z0-9_:.-]*$/.test(name) ||
           (nameEnd < tagBody.length && !/\s/.test(tagBody.charAt(nameEnd))) ||
           tagStack.length >= 512)
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       if (!validateTagAttributes(tagBody.slice(nameEnd)))
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       if (pendingEntity)
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       var parent = tagStack[tagStack.length - 1];
       var isRootDict = false;
 
       if (!rootSeen) {
-        if (name !== 'plist') throw new Error('Invalid Geometry Dash save file.');
+        if (name !== 'plist') throwSaveError();
         rootSeen = true;
       } else if (parent && parent.name === 'plist') {
         if (rootDictSeen || (name !== 'dict' && name !== 'd'))
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         rootDictSeen = true;
         isRootDict = true;
       } else if (parent && parent.isDict) {
         if (parent.expectingKey) {
           if (name !== 'key' && name !== 'k')
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           captureKey = name;
           captureKeyFrame = parent;
           keyText = '';
@@ -1934,15 +2035,15 @@ ensureTimer();
           }
         } else {
           if (!isPlistValueTag(name))
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           if (parent.isRootDict && parent.pendingKey === 'playerUDID') {
             if (name !== 'string' && name !== 's')
-              throw new Error('Invalid Geometry Dash save file.');
+              throwSaveError();
             hasGameManagerMarker = true;
           }
           if (parent.isRootDict && parent.pendingKey === 'LLM_01') {
             if (name !== 'dict' && name !== 'd')
-              throw new Error('Invalid Geometry Dash save file.');
+              throwSaveError();
             hasLocalLevelsMarker = true;
           }
           parent.pendingKey = null;
@@ -1950,11 +2051,11 @@ ensureTimer();
         }
       } else if (parent && parent.isArray) {
         if (!isPlistValueTag(name))
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
       } else if (parent) {
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       } else {
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
       }
 
       if (!selfClosing) {
@@ -2007,7 +2108,7 @@ ensureTimer();
           var commentText = xmlBuffer.slice(position + 4, commentEnd);
           validateXmlCharacters(commentText);
           if (commentText.indexOf('--') >= 0 || commentText.endsWith('-'))
-            throw new Error('Invalid Geometry Dash save file.');
+            throwSaveError();
           position = commentEnd + 3;
           continue;
         }
@@ -2025,7 +2126,7 @@ ensureTimer();
       }
       xmlBuffer = xmlBuffer.slice(position);
       if (xmlBuffer.length > 4096)
-        throw new Error('Invalid Geometry Dash save file.');
+        throwSaveError();
     }
 
     try {
@@ -2035,7 +2136,7 @@ ensureTimer();
         decompressedBytes += result.value.byteLength;
         if (decompressedBytes > MAX_DECOMPRESSED_SAVE_SIZE) {
           await reader.cancel();
-          throw new Error('Invalid Geometry Dash save file.');
+          throwSaveError();
         }
         var text = decoder.decode(result.value, { stream: true });
         consumeXml(text);
@@ -2043,16 +2144,17 @@ ensureTimer();
       var finalText = decoder.decode();
       consumeXml(finalText);
     } catch (error) {
-      throw new Error('Invalid Geometry Dash save file.');
+      await reader.cancel();
+      throwSaveError();
     } finally {
       reader.releaseLock();
     }
     if (xmlBuffer.length || pendingEntity || !rootSeen || !rootDictSeen || !rootClosed ||
         tagStack.length || captureKey)
-      throw new Error('Invalid Geometry Dash save file.');
+      throwSaveError();
     if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
         (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
-      throw new Error('Invalid Geometry Dash save file.');
+      throwSaveError();
 
   }
   var MAX_IMPORT_SIZE = 512 * 1024 * 1024;
@@ -2210,6 +2312,12 @@ ensureTimer();
         '"': '"', '\\': '\\', '/': '/',
         b: '\b', f: '\f', n: '\n', r: '\r', t: '\t'
       };
+
+      function validateJsonStringPart(part) {
+        for (var i = 0; i < part.length; ++i) {
+          if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
+        }
+      }
       while (await fill()) {
         var chunkLen = chunk.length;
         var partStart = index;
@@ -2217,18 +2325,14 @@ ensureTimer();
           var code = chunk.charCodeAt(index);
           if (code === 0x22) {
             var part = chunk.slice(partStart, index);
-            for (var i = 0; i < part.length; ++i) {
-              if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
-            }
+            validateJsonStringPart(part);
             await append(part);
             ++index;
             return value;
           }
           if (code === 0x5c) {
             var part = chunk.slice(partStart, index);
-            for (var i = 0; i < part.length; ++i) {
-              if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
-            }
+            validateJsonStringPart(part);
             await append(part);
             ++index;
             var escape = await read();
@@ -2292,12 +2396,17 @@ ensureTimer();
     var lastFour = '';
     var pending = '';
     var writeOffset = 0;
+
+    function throwBase64Error() {
+      throw new Error('Invalid Base64.');
+    }
+
     function decodeBlock(block) {
       if (!output || !block.length) return;
-      if (block.indexOf('=') >= 0) throw new Error('Invalid Base64.');
+      if (block.indexOf('=') >= 0) throwBase64Error();
       var binary;
       try { binary = atob(block); }
-      catch (error) { throw new Error('Invalid Base64.'); }
+      catch (error) { throwBase64Error(); }
       if (writeOffset + binary.length > output.length)
         throw new Error('Invalid Base64.');
       for (var i = 0; i < binary.length; ++i)
@@ -2341,7 +2450,7 @@ ensureTimer();
           if (pending.length !== 4) throw new Error('Invalid Base64.');
           var finalBinary;
           try { finalBinary = atob(pending); }
-          catch (error) { throw new Error('Invalid Base64.'); }
+          catch (error) { throwBase64Error(); }
           if (writeOffset + finalBinary.length > output.length)
             throw new Error('Invalid Base64.');
           for (var j = 0; j < finalBinary.length; ++j)
@@ -2542,6 +2651,7 @@ ensureTimer();
     }
     setBusy(true);
     var savesPaused = false;
+    var pauseAttempted = false;
     var reloading = false;
     try {
       setStatus('Validating save file…');
@@ -2562,6 +2672,7 @@ ensureTimer();
       if (!confirm('Import this progress? Current data will be replaced.')) return;
 
       setStatus('Preparing save recovery…');
+      pauseAttempted = true;
       await pauseSaves();
       savesPaused = true;
       var saveKeysList = Object.keys(saveKeys).map(function (name) {
@@ -2604,9 +2715,15 @@ ensureTimer();
       reloadWithoutSaving();
       reloading = true;
     } catch (error) {
-      if (savesPaused) {
+      function handleResumeError() {
         try { resumeSaves(); }
         catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      }
+      if (pauseAttempted && !savesPaused) {
+        // pauseSaves() threw after clearing timer but before completing
+        handleResumeError();
+      } else if (savesPaused) {
+        handleResumeError();
       }
       setStatus('Could not import progress.', true);
     } finally {
@@ -2617,7 +2734,9 @@ ensureTimer();
     if (!confirm('Delete game progress?')) return;
     if (!confirm('Confirm permanent deletion of game progress.')) return;
     setBusy(true);
+    var pauseAttempted = false;
     try {
+      pauseAttempted = true;
       await pauseSaves();
       var saveKeysList = Object.keys(saveKeys).map(function (name) {
         return saveKeys[name];
@@ -2646,8 +2765,10 @@ ensureTimer();
       }
       reloadWithoutSaving();
     } catch (error) {
-      try { resumeSaves(); }
-      catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      if (pauseAttempted) {
+        try { resumeSaves(); }
+        catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      }
       setBusy(false);
       setStatus('Could not delete progress.', true);
     }
@@ -2711,7 +2832,18 @@ ensureTimer();
       if (action === 'export') {
         setBusy(true);
         exportProgress().then(function () { setStatus('Exported.'); })
-          .catch(function () { setStatus('Could not export progress.', true); })
+          .catch(function (error) {
+            var knownErrors = [
+              'A save export is already in progress.',
+              'The exported save exceeds the 512 MB import limit.',
+              'Invalid Geometry Dash save file.',
+              'A save file is missing.',
+              'URL stub not configured'
+            ];
+            var message = knownErrors.indexOf(error.message) >= 0 ? error.message :
+              (error.message || 'Could not export progress.');
+            setStatus(message, true);
+          })
           .then(function () { setBusy(false); });
       } else if (action === 'import') {
         document.getElementById('gdMenuFile').click();

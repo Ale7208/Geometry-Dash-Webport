@@ -189,10 +189,15 @@ test('legacy JSON import decodes escaped application names, filenames and Base64
     .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
     .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
     .split(managerBase64).join(managerBase64.split('/').join('\\/'));
-  context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
-  const imported = await api.parseImport(new Blob([payload]));
-  assert.deepEqual(imported['CCGameManager.dat'], manager);
-  assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+    const imported = await api.parseImport(new Blob([payload]));
+    assert.deepEqual(imported['CCGameManager.dat'], manager);
+    assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('legacy JSON import decodes escapes split across input chunks', async () => {
@@ -214,11 +219,15 @@ test('legacy JSON import decodes escapes split across input chunks', async () =>
   }).replace('"app":"GeometryDashWebport"', '"app":"GeometryDash\\u0057ebport"');
   const escapeOffset = payload.indexOf('\\u0057');
   const prefixSpaces = (16 - (escapeOffset % 17) + 17) % 17;
-  context.LEGACY_READ_CHUNK_SIZE = 17;
-  const imported = await api.parseImport(new Blob([' '.repeat(prefixSpaces), payload]));
-  assert.deepEqual(imported['CCGameManager.dat'], manager);
-  assert.deepEqual(imported['CCLocalLevels.dat'], levels);
-  context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 17;
+    const imported = await api.parseImport(new Blob([' '.repeat(prefixSpaces), payload]));
+    assert.deepEqual(imported['CCGameManager.dat'], manager);
+    assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('exportProgress rejects a second export while the first is still preparing', async () => {
@@ -294,22 +303,32 @@ test('stream validator requires root-dictionary key/value pairs and save-specifi
 });
 
 test('export validation applies the same decompressed-size limit as import', async () => {
-  context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
-  const oversizedManager = await makeSave(
-    '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
-    '</string></dict></plist>'
-  );
-  const levels = await makeSave(levelsXml);
-  await assert.rejects(api.validateExportSaveData(oversizedManager, levels), /Invalid Geometry Dash save file/);
+  const originalMaxDecompressed = context.MAX_DECOMPRESSED_SAVE_SIZE;
+  try {
+    context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
+    const oversizedManager = await makeSave(
+      '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
+      '</string></dict></plist>'
+    );
+    const levels = await makeSave(levelsXml);
+    await assert.rejects(api.validateExportSaveData(oversizedManager, levels), /Invalid Geometry Dash save file/);
+  } finally {
+    context.MAX_DECOMPRESSED_SAVE_SIZE = originalMaxDecompressed;
+  }
 });
 
 test('stream validator stops when decompressed output exceeds its configured ceiling', async () => {
-  context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
-  const oversized = await makeSave(
-    '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
-    '</string></dict></plist>'
-  );
-  await assert.rejects(api.validateSaveData(oversized, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  const originalMaxDecompressed = context.MAX_DECOMPRESSED_SAVE_SIZE;
+  try {
+    context.MAX_DECOMPRESSED_SAVE_SIZE = 64 * 1024;
+    const oversized = await makeSave(
+      '<plist><dict><key>playerUDID</key><string>' + 'x'.repeat(128 * 1024) +
+      '</string></dict></plist>'
+    );
+    await assert.rejects(api.validateSaveData(oversized, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+  } finally {
+    context.MAX_DECOMPRESSED_SAVE_SIZE = originalMaxDecompressed;
+  }
 });
 
 test('binary import reads slices and never calls File.text()', async () => {
@@ -364,15 +383,20 @@ test('legacy JSON imports remain supported through chunked reads', async () => {
     }
   };
   const blob = new Blob([JSON.stringify(payload)]);
-  context.LEGACY_READ_CHUNK_SIZE = 17;
-  const file = {
-    size: blob.size,
-    slice: blob.slice.bind(blob),
-    text() { throw new Error('legacy JSON import must not call File.text()'); }
-  };
-  const result = await api.parseImport(file);
-  assert.equal(result['CCGameManager.dat'].byteLength, manager.byteLength);
-  assert.equal(result['CCLocalLevels.dat'].byteLength, levels.byteLength);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 17;
+    const file = {
+      size: blob.size,
+      slice: blob.slice.bind(blob),
+      text() { throw new Error('legacy JSON import must not call File.text()'); }
+    };
+    const result = await api.parseImport(file);
+    assert.equal(result['CCGameManager.dat'].byteLength, manager.byteLength);
+    assert.equal(result['CCLocalLevels.dat'].byteLength, levels.byteLength);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('backup rotation prefers a distinct live save and avoids duplicate backups', () => {
@@ -409,50 +433,80 @@ test('backup rotation prefers a distinct live save and avoids duplicate backups'
 test('readJsonString handles thousands of escaped slashes in a single chunk', async () => {
   const json = '"' + '\\/'.repeat(5000) + '"';
   const blob = new Blob([json]);
-  context.LEGACY_READ_CHUNK_SIZE = json.length + 100;
-  const cursor = api.createLegacyImportCursor(blob);
-  const result = await cursor.readJsonString(null, 20000);
-  assert.equal(result, '/'.repeat(5000));
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = json.length + 100;
+    const cursor = api.createLegacyImportCursor(blob);
+    const result = await cursor.readJsonString(null, 20000);
+    assert.equal(result, '/'.repeat(5000));
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString handles escapes distributed across multiple chunks', async () => {
   const json = '"' + '\\/'.repeat(1000) + '"';
   const chunkSize = 50;
   const blob = new Blob([json]);
-  context.LEGACY_READ_CHUNK_SIZE = chunkSize;
-  const cursor = api.createLegacyImportCursor(blob);
-  const result = await cursor.readJsonString(null, 5000);
-  assert.equal(result, '/'.repeat(1000));
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = chunkSize;
+    const cursor = api.createLegacyImportCursor(blob);
+    const result = await cursor.readJsonString(null, 5000);
+    assert.equal(result, '/'.repeat(1000));
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString handles escapes split exactly at chunk boundaries', async () => {
   const json = '"abc\\/def"';
   const blob = new Blob([json]);
-  context.LEGACY_READ_CHUNK_SIZE = 5; // Split at "abc\" then "/" then "def"
-  const cursor = api.createLegacyImportCursor(blob);
-  const result = await cursor.readJsonString(null, 20);
-  assert.equal(result, 'abc/def');
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 5; // Split at "abc\" then "/" then "def"
+    const cursor = api.createLegacyImportCursor(blob);
+    const result = await cursor.readJsonString(null, 20);
+    assert.equal(result, 'abc/def');
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString rejects malformed escape sequences', async () => {
   const blob = new Blob(['"\\x"']);
-  context.LEGACY_READ_CHUNK_SIZE = 100;
-  const cursor = api.createLegacyImportCursor(blob);
-  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 100;
+    const cursor = api.createLegacyImportCursor(blob);
+    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString rejects unterminated strings', async () => {
   const blob = new Blob(['"unterminated']);
-  context.LEGACY_READ_CHUNK_SIZE = 100;
-  const cursor = api.createLegacyImportCursor(blob);
-  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 100;
+    const cursor = api.createLegacyImportCursor(blob);
+    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString rejects control characters in strings', async () => {
   const blob = new Blob(['"has\ttab"']);
-  context.LEGACY_READ_CHUNK_SIZE = 100;
-  const cursor = api.createLegacyImportCursor(blob);
-  await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 100;
+    const cursor = api.createLegacyImportCursor(blob);
+    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 test('readJsonString correctly decodes valid legacy save files with many escapes', async () => {
@@ -478,10 +532,15 @@ test('readJsonString correctly decodes valid legacy save files with many escapes
     .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
     .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
     .split(managerBase64).join(managerBase64.split('/').join('\\/'));
-  context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
-  const imported = await api.parseImport(new Blob([payload]));
-  assert.deepEqual(imported['CCGameManager.dat'], manager);
-  assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
+  try {
+    context.LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+    const imported = await api.parseImport(new Blob([payload]));
+    assert.deepEqual(imported['CCGameManager.dat'], manager);
+    assert.deepEqual(imported['CCLocalLevels.dat'], levels);
+  } finally {
+    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+  }
 });
 
 // --- Regression tests for XML attribute validation (Finding 2) ---
@@ -569,4 +628,97 @@ test('stream validator rejects malformed plist documents with bad attributes', a
     const bytes = await makeSave(xml);
     await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
   }
+});
+
+// Whitespace around = in attributes (Graphify finding)
+test('stream validator accepts whitespace before = in attributes', async () => {
+  const xml = '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts whitespace after = in attributes', async () => {
+  const xml = '<plist version= "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts whitespace on both sides of = in attributes', async () => {
+  const xml = '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+// Entity decoding in attribute values (Codex finding)
+test('stream validator accepts valid entity references in attribute values', async () => {
+  const xml = '<plist version="1.0&amp;test"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts numeric character references in attribute values', async () => {
+  const xml = '<plist version="&#0000000000000065;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts hex character references in attribute values', async () => {
+  const xml = '<plist version="&#x41;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator rejects undefined entities in attribute values', async () => {
+  const xml = '<plist version="&bogus;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects invalid code points in attribute values', async () => {
+  const xml = '<plist version="&#0;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+// Key comparison with decoded entities (CodeRabbit finding)
+test('stream validator accepts exact playerUDID key', async () => {
+  const xml = '<plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts exact LLM_01 key', async () => {
+  const xml = '<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCLocalLevels.dat'));
+});
+
+test('stream validator accepts entity-encoded playerUDID key', async () => {
+  const xml = '<plist version="1.0"><dict><key>playerU&#68;ID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts entity-encoded LLM_01 key', async () => {
+  const xml = '<plist version="1.0"><dict><key>LLM&#95;01</key><dict></dict></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCLocalLevels.dat'));
+});
+
+test('stream validator rejects key with extra whitespace (not decoded)', async () => {
+  const xml = '<plist version="1.0"><dict><key> playerUDID </key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects similar but incorrect key names', async () => {
+  const xml = '<plist version="1.0"><dict><key>playerUDIDextra</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects key with only entity-encoded whitespace', async () => {
+  const xml = '<plist version="1.0"><dict><key>playerUDID&#32;</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
