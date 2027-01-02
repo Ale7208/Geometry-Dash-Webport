@@ -735,3 +735,16 @@ test('stream validator rejects processing instructions without a target', async 
   const bytes = await makeSave(xml);
   await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
+
+
+test('stream validator accepts numeric character references with long leading zeros in keys', async () => {
+  const xml = '<plist><dict><key>playerU&#0000000000000068;ID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
+
+test('stream validator accepts character-reference whitespace in plist containers', async () => {
+  const xml = '<plist><dict>&#32;<key>playerUDID</key><string>test</string>&#32;</dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+});
