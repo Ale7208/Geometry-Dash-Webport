@@ -1879,6 +1879,7 @@ ensureTimer();
       var inDoubleQuote = false;
       var attrNameStart = -1;
       var currentAttrName = '';
+      var seenAttrNames = Object.create(null);
       var afterEquals = false;
       var afterValue = false;
       var attrValueStart = -1;
@@ -1923,8 +1924,10 @@ ensureTimer();
             var attrName = currentAttrName || (attrNameStart >= 0 ? attrText.slice(attrNameStart, i) : '');
             if (!attrName || afterEquals || afterValue)
               return false;
-            if (!/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(attrName))
+            if (!/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(attrName) ||
+                Object.prototype.hasOwnProperty.call(seenAttrNames, attrName))
               return false;
+            seenAttrNames[attrName] = true;
             currentAttrName = '';
             attrNameStart = -1;
             afterEquals = true;
