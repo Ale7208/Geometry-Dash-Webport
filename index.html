@@ -1779,7 +1779,7 @@ ensureTimer();
             continue;
           }
           var base = pendingEntityHex ? 16 : 10;
-          var digit = pendingEntityHex ? parseInt(character, 16) :
+          var digit = pendingEntityHex ? Number.parseInt(character, 16) :
             (character >= '0' && character <= '9' ? character.charCodeAt(0) - 48 : -1);
           if (digit < 0 || digit >= base)
             throwSaveError();
@@ -1936,7 +1936,6 @@ ensureTimer();
               return false;
             if (ch === '"') inDoubleQuote = true;
             else inSingleQuote = true;
-            quoteChar = ch;
             attrValueStart = i + 1;
             afterEquals = false;
           } else {
@@ -1969,7 +1968,8 @@ ensureTimer();
     }
 
     function validateXmlAttributeValue(value) {
-      for (var i = 0; i < value.length; ++i) {
+      var i = 0;
+      while (i < value.length) {
         var ch = value.charAt(i);
         if (ch === '<')
           return false;
@@ -1977,13 +1977,13 @@ ensureTimer();
           var semi = value.indexOf(';', i + 1);
           if (semi < 0 || decodeXmlEntity(value.slice(i + 1, semi)) === null)
             return false;
-          i = semi;
-        } else {
-          var codePoint = value.codePointAt(i);
-          if (!isValidXmlCodePoint(codePoint))
-            return false;
-          if (codePoint > 0xffff) ++i;
+          i = semi + 1;
+          continue;
         }
+        var codePoint = value.codePointAt(i);
+        if (!isValidXmlCodePoint(codePoint))
+          return false;
+        i += codePoint > 0xffff ? 2 : 1;
       }
       return true;
     }
@@ -2162,11 +2162,21 @@ ensureTimer();
           var instructionEnd = xmlBuffer.indexOf('?>', position + 2);
           if (instructionEnd < 0) break;
           var instruction = xmlBuffer.slice(position + 2, instructionEnd);
-          var instructionMatch = /^([A-Za-z_:][A-Za-z0-9_.:-]*)(?:[\t\n\r ]+([\s\S]*))?$/.exec(instruction);
-          if (!instructionMatch)
+          var instructionSeparator = -1;
+          for (var instructionIndex = 0; instructionIndex < instruction.length; ++instructionIndex) {
+            var instructionCharacter = instruction.charAt(instructionIndex);
+            if (instructionCharacter === ' ' || instructionCharacter === '\t' ||
+                instructionCharacter === '\n' || instructionCharacter === '\r') {
+              instructionSeparator = instructionIndex;
+              break;
+            }
+          }
+          var instructionTarget = instructionSeparator < 0 ? instruction :
+            instruction.slice(0, instructionSeparator);
+          var instructionData = instructionSeparator < 0 ? '' :
+            instruction.slice(instructionSeparator).trim();
+          if (!/^[A-Za-z_:][A-Za-z0-9_.:-]*$/.test(instructionTarget))
             throwSaveError();
-          var instructionTarget = instructionMatch[1];
-          var instructionData = instructionMatch[2] || '';
           if (instructionTarget.toLowerCase() === 'xml') {
             var validDeclaration = /^version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*$/.test(instructionData);
             if (instructionTarget !== 'xml' || !xmlDeclarationAllowed || !validDeclaration)
