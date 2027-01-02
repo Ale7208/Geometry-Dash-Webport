@@ -36,6 +36,31 @@ async function makeSave(xml) {
   return encrypted;
 }
 
+function encodeBase64(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function createEscapedLegacyPayload(manager, levels) {
+  const managerBase64 = encodeBase64(manager);
+  let payload = JSON.stringify({
+    app: 'GeometryDashWebport',
+    version: 1,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    files: {
+      'CCGameManager.dat': managerBase64,
+      'CCLocalLevels.dat': encodeBase64(levels)
+    }
+  });
+  payload = payload
+    .replace('"app":"GeometryDashWebport"', '"app":"GeometryDash\\u0057ebport"')
+    .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
+    .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
+    .split(managerBase64).join(managerBase64.split('/').join('\\/'));
+  return { managerBase64, payload };
+}
+
 async function assertValidSave(xml, expectedName = 'CCGameManager.dat') {
   const bytes = await makeSave(xml);
   await assert.doesNotReject(api.validateSaveData(bytes, expectedName));
@@ -111,7 +136,6 @@ test('stream validator accepts long leading and trailing whitespace', async () =
   await assert.doesNotReject(api.validateSaveData(levels, 'CCLocalLevels.dat'));
 });
 
-
 test('stream validator accepts legitimate dictionary keys longer than 128 characters', async () => {
   const longKey = 'custom_save_property_'.repeat(16);
   const xml = '<plist><dict><key>playerUDID</key><string>x</string><key>' +
@@ -139,7 +163,6 @@ test('stream validator rejects undefined XML entities but accepts predefined ent
   await assert.doesNotReject(api.validateSaveData(valid, 'CCGameManager.dat'));
 });
 
-
 test('stream validator rejects literal XML control characters and accepts supplementary Unicode', async () => {
   const invalidText = await makeSave('<plist><dict><key>playerUDID</key><string>user\u0000id</string></dict></plist>');
   const invalidAttribute = await makeSave('<plist version="1.0\u0001"><dict><key>playerUDID</key><string>x</string></dict></plist>');
@@ -151,7 +174,6 @@ test('stream validator rejects literal XML control characters and accepts supple
   await assert.doesNotReject(api.validateSaveData(validUnicode, 'CCGameManager.dat'));
 });
 
-
 test('stream validator rejects forbidden XML characters inside comments and processing instructions', async () => {
   const invalidComment = await makeSave('<plist><!--bad\u0000comment--><dict><key>playerUDID</key><string>x</string></dict></plist>');
   const invalidInstruction = await makeSave('<?custom bad\u0001instruction?><plist><dict><key>playerUDID</key><string>x</string></dict></plist>');
@@ -160,7 +182,6 @@ test('stream validator rejects forbidden XML characters inside comments and proc
   await assert.rejects(api.validateSaveData(invalidInstruction, 'CCGameManager.dat'),
     /Invalid Geometry Dash save file/);
 });
-
 
 test('stream validator rejects forbidden characters in tags and comments ending with a hyphen', async () => {
   const invalidClosingTag = await makeSave('<plist><dict><key>playerUDID</key><string>x</string></dict\u000b></plist>');
@@ -185,29 +206,10 @@ test('legacy JSON import decodes escaped application names, filenames and Base64
   const manager = await makeSave('<plist><dict><key>playerUDID</key><string>' +
     noise + '</string></dict></plist>');
   const levels = await makeSave(levelsXml);
-  const encode = bytes => {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-  };
-  const managerBase64 = encode(manager);
+  const { managerBase64, payload } = createEscapedLegacyPayload(manager, levels);
   assert.ok(managerBase64.length > 6 * 1024 * 1024,
     'legacy save fixture must exceed six MiB of Base64');
   assert.ok(managerBase64.includes('/'), 'fixture must include a Base64 slash');
-  let payload = JSON.stringify({
-    app: 'GeometryDashWebport',
-    version: 1,
-    exportedAt: '2026-01-01T00:00:00.000Z',
-    files: {
-      'CCGameManager.dat': managerBase64,
-      'CCLocalLevels.dat': encode(levels)
-    }
-  });
-  payload = payload
-    .replace('"app":"GeometryDashWebport"', '"app":"GeometryDash\\u0057ebport"')
-    .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
-    .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
-    .split(managerBase64).join(managerBase64.split('/').join('\\/'));
   await withLegacyChunkSize(1024 * 1024, async () => {
     const imported = await api.parseImport(new Blob([payload]));
     assert.deepEqual(imported['CCGameManager.dat'], manager);
@@ -440,93 +442,34 @@ test('backup rotation prefers a distinct live save and avoids duplicate backups'
 
 // --- Regression tests for JSON parser performance (Finding 1) ---
 
-test('readJsonString handles thousands of escaped slashes in a single chunk', async () => {
-  const json = '"' + '\\/'.repeat(5000) + '"';
-  const blob = new Blob([json]);
-  await withLegacyChunkSize(json.length + 100, async () => {
-    const cursor = api.createLegacyImportCursor(blob);
-    const result = await cursor.readJsonString(null, 20000);
-    assert.equal(result, '/'.repeat(5000));
-
-  });
-});
-
-test('readJsonString handles escapes distributed across multiple chunks', async () => {
-  const json = '"' + '\\/'.repeat(1000) + '"';
-  const chunkSize = 50;
-  const blob = new Blob([json]);
-  await withLegacyChunkSize(chunkSize, async () => {
-    const cursor = api.createLegacyImportCursor(blob);
-    const result = await cursor.readJsonString(null, 5000);
-    assert.equal(result, '/'.repeat(1000));
-
-  });
-});
-
-test('readJsonString handles escapes split exactly at chunk boundaries', async () => {
-  const json = '"abc\\/def"';
-  const blob = new Blob([json]);
-  const originalChunkSize = context.LEGACY_READ_CHUNK_SIZE;
-  try {
-    context.LEGACY_READ_CHUNK_SIZE = 5; // Split at "abc\" then "/" then "def"
-    const cursor = api.createLegacyImportCursor(blob);
-    const result = await cursor.readJsonString(null, 20);
-    assert.equal(result, 'abc/def');
-  } finally {
-    context.LEGACY_READ_CHUNK_SIZE = originalChunkSize;
+test('readJsonString decodes escapes within and across input chunks', async () => {
+  const cases = [
+    { json: '"' + '\\/'.repeat(5000) + '"', chunkSize: 1024 * 1024, maxLength: 20000, expected: '/'.repeat(5000) },
+    { json: '"' + '\\/'.repeat(1000) + '"', chunkSize: 50, maxLength: 5000, expected: '/'.repeat(1000) },
+    { json: '"abc\\/def"', chunkSize: 5, maxLength: 20, expected: 'abc/def' }
+  ];
+  for (const item of cases) {
+    await withLegacyChunkSize(item.chunkSize, async () => {
+      const cursor = api.createLegacyImportCursor(new Blob([item.json]));
+      assert.equal(await cursor.readJsonString(null, item.maxLength), item.expected);
+    });
   }
 });
 
-test('readJsonString rejects malformed escape sequences', async () => {
-  const blob = new Blob(['"\\x"']);
-  await withLegacyChunkSize(100, async () => {
-    const cursor = api.createLegacyImportCursor(blob);
-    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
-
-  });
-});
-
-test('readJsonString rejects unterminated strings', async () => {
-  const blob = new Blob(['"unterminated']);
-  await withLegacyChunkSize(100, async () => {
-    const cursor = api.createLegacyImportCursor(blob);
-    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
-
-  });
-});
-
-test('readJsonString rejects control characters in strings', async () => {
-  const blob = new Blob(['"has\ttab"']);
-  await withLegacyChunkSize(100, async () => {
-    const cursor = api.createLegacyImportCursor(blob);
-    await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
-
-  });
+test('readJsonString rejects malformed, unterminated and control-character strings', async () => {
+  const cases = ['"\\x"', '"unterminated', '"has\\ttab"'];
+  for (const json of cases) {
+    await withLegacyChunkSize(100, async () => {
+      const cursor = api.createLegacyImportCursor(new Blob([json]));
+      await assert.rejects(cursor.readJsonString(null, 20), /Invalid JSON file/);
+    });
+  }
 });
 
 test('readJsonString correctly decodes valid legacy save files with many escapes', async () => {
   const manager = await makeSave(managerXml);
   const levels = await makeSave(levelsXml);
-  const encode = bytes => {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-  };
-  const managerBase64 = encode(manager);
-  let payload = JSON.stringify({
-    app: 'GeometryDashWebport',
-    version: 1,
-    exportedAt: '2026-01-01T00:00:00.000Z',
-    files: {
-      'CCGameManager.dat': managerBase64,
-      'CCLocalLevels.dat': encode(levels)
-    }
-  });
-  payload = payload
-    .replace('"app":"GeometryDashWebport"', '"app":"GeometryDash\\u0057ebport"')
-    .replace('"CCGameManager.dat":', '"\\u0043CGameManager.dat":')
-    .replace('"2026-01-01T00:00:00.000Z"', '"2026\\/01\\/01"')
-    .split(managerBase64).join(managerBase64.split('/').join('\\/'));
+  const { payload } = createEscapedLegacyPayload(manager, levels);
   await withLegacyChunkSize(1024 * 1024, async () => {
     const imported = await api.parseImport(new Blob([payload]));
     assert.deepEqual(imported['CCGameManager.dat'], manager);
@@ -535,184 +478,87 @@ test('readJsonString correctly decodes valid legacy save files with many escapes
   });
 });
 
-// --- Regression tests for XML attribute validation (Finding 2) ---
-
-test('stream validator accepts valid quoted attributes in plist tag', async () => {
-  const xml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts single-quoted attributes', async () => {
-  const xml = '<plist version=\'1.0\'><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator rejects missing attribute values', async () => {
-  const xml = '<plist version="1.0"><dict version><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects unquoted attribute values', async () => {
-  const xml = '<plist version=1.0><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects missing closing quotes', async () => {
-  const xml = '<plist version="1.0><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects missing assignment operators', async () => {
-  const xml = '<plist version "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects invalid attribute separators', async () => {
-  const xml = '<plist version="1.0"encoding="utf-8"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator accepts > characters inside quoted attribute values', async () => {
-  const xml = '<plist version="1.0>"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator rejects literal < characters inside quoted attribute values', async () => {
-  const xml = '<plist version="1.0<"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects literal > in attributes outside quotes', async () => {
-  const xml = '<plist version="1.0" >><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects literal < in attributes outside quotes', async () => {
-  const xml = '<plist version="1.0" <<dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator accepts valid plist documents with multiple attributes', async () => {
-  const xml = '<?xml version="1.0"?><plist version="1.0" custom="value"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator rejects malformed plist documents with bad attributes', async () => {
-  const malformedCases = [
-    '<plist version=1.0><dict><key>playerUDID</key><string>test</string></dict></plist>',        // unquoted value
-    '<plist version="1.0" extra><dict><key>playerUDID</key><string>test</string></dict></plist>', // attribute without value
-    '<plist version="1.0" = "value"><dict><key>playerUDID</key><string>test</string></dict></plist>', // missing attribute name
-    '<plist version="1.0" name =><dict><key>playerUDID</key><string>test</string></dict></plist>', // invalid attribute syntax
+test('stream validator accepts valid XML attribute syntax and values', async () => {
+  const cases = [
+    '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    "<plist version='1.0'><dict><key>playerUDID</key><string>test</string></dict></plist>",
+    '<plist version="1.0>"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<?xml version="1.0"?><plist version="1.0" custom="value"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version= "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0&amp;test"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="&#0000000000000065;"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="&#x41;"><dict><key>playerUDID</key><string>test</string></dict></plist>'
   ];
-  for (const xml of malformedCases)
+  for (const xml of cases)
+    await assertValidSave(xml);
+});
+
+test('stream validator rejects malformed XML attribute syntax and values', async () => {
+  const cases = [
+    '<plist version="1.0"><dict version><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version=1.0><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0"encoding="utf-8"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0<"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" >><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" <<dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" extra><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" = "value"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" name =><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist broken ><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist broken version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="&bogus;"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="&#0;"><dict><key>playerUDID</key><string>test</string></dict></plist>'
+  ];
+  for (const xml of cases)
     await assertInvalidSave(xml);
 });
 
-// Whitespace around = in attributes (Graphify finding)
-test('stream validator accepts whitespace before = in attributes', async () => {
-  const xml = '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
+test('stream validator decodes required marker keys before exact comparison', async () => {
+  const validCases = [
+    ['<plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>', 'CCGameManager.dat'],
+    ['<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>', 'CCLocalLevels.dat'],
+    ['<plist version="1.0"><dict><key>playerU&#68;ID</key><string>test</string></dict></plist>', 'CCGameManager.dat'],
+    ['<plist version="1.0"><dict><key>LLM&#95;01</key><dict></dict></dict></plist>', 'CCLocalLevels.dat'],
+    ['<plist><dict><key>playerU&#0000000000000068;ID</key><string>test</string></dict></plist>', 'CCGameManager.dat']
+  ];
+  for (const [xml, name] of validCases)
+    await assertValidSave(xml, name);
+
+  const invalidKeys = [
+    '<plist version="1.0"><dict><key> playerUDID </key><string>test</string></dict></plist>',
+    '<plist version="1.0"><dict><key>playerUDIDextra</key><string>test</string></dict></plist>',
+    '<plist version="1.0"><dict><key>playerUDID&#32;</key><string>test</string></dict></plist>'
+  ];
+  for (const xml of invalidKeys)
+    await assertInvalidSave(xml);
 });
 
-test('stream validator accepts whitespace after = in attributes', async () => {
-  const xml = '<plist version= "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
+test('stream validator validates processing instruction targets and XML declaration position', async () => {
+  const validCases = [
+    '<?xml version="1.0"?><plist><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><plist><dict><key>playerUDID</key><string>test</string></dict></plist><?custom valid?>'
+  ];
+  for (const xml of validCases)
+    await assertValidSave(xml);
+
+  const invalidCases = [
+    '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist><??>',
+    '<plist><dict><key>playerUDID</key><string>test</string></dict></plist><?xml version="1.0"?>',
+    '<?xml?><plist><dict><key>playerUDID</key><string>test</string></dict></plist>'
+  ];
+  for (const xml of invalidCases)
+    await assertInvalidSave(xml);
 });
 
-test('stream validator accepts whitespace on both sides of = in attributes', async () => {
-  const xml = '<plist version = "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-// Entity decoding in attribute values (Codex finding)
-test('stream validator accepts valid entity references in attribute values', async () => {
-  const xml = '<plist version="1.0&amp;test"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts numeric character references in attribute values', async () => {
-  const xml = '<plist version="&#0000000000000065;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts hex character references in attribute values', async () => {
-  const xml = '<plist version="&#x41;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator rejects undefined entities in attribute values', async () => {
-  const xml = '<plist version="&bogus;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects invalid code points in attribute values', async () => {
-  const xml = '<plist version="&#0;"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-// Key comparison with decoded entities (CodeRabbit finding)
-test('stream validator accepts exact playerUDID key', async () => {
-  const xml = '<plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts exact LLM_01 key', async () => {
-  const xml = '<plist version="1.0"><dict><key>LLM_01</key><dict></dict></dict></plist>';
-  const bytes = await makeSave(xml);
-  await assert.doesNotReject(api.validateSaveData(bytes, 'CCLocalLevels.dat'));
-});
-
-test('stream validator accepts entity-encoded playerUDID key', async () => {
-  const xml = '<plist version="1.0"><dict><key>playerU&#68;ID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts entity-encoded LLM_01 key', async () => {
-  const xml = '<plist version="1.0"><dict><key>LLM&#95;01</key><dict></dict></dict></plist>';
-  const bytes = await makeSave(xml);
-  await assert.doesNotReject(api.validateSaveData(bytes, 'CCLocalLevels.dat'));
-});
-
-test('stream validator rejects key with extra whitespace (not decoded)', async () => {
-  const xml = '<plist version="1.0"><dict><key> playerUDID </key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects similar but incorrect key names', async () => {
-  const xml = '<plist version="1.0"><dict><key>playerUDIDextra</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects key with only entity-encoded whitespace', async () => {
-  const xml = '<plist version="1.0"><dict><key>playerUDID&#32;</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-
-test('stream validator rejects dangling attribute names after whitespace', async () => {
-  const xml = '<plist broken ><dict><key>playerUDID</key><string>test</string></dict></plist>';
-  await assertInvalidSave(xml);
-});
-
-test('stream validator rejects processing instructions without a target', async () => {
-  const xml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist><??>';
-  await assertInvalidSave(xml);
-});
-
-
-test('stream validator accepts numeric character references with long leading zeros in keys', async () => {
-  const xml = '<plist><dict><key>playerU&#0000000000000068;ID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
-});
-
-test('stream validator accepts character-reference whitespace in plist containers', async () => {
-  const xml = '<plist><dict>&#32;<key>playerUDID</key><string>test</string>&#32;</dict></plist>';
-  await assertValidSave(xml);
-});
-
-
-test('stream validator accepts entity-encoded container whitespace split across chunks', async () => {
-  const xml = '<plist><dict>' + '&#32;'.repeat(12000) +
-    '<key>playerUDID</key><string>test</string></dict></plist>';
-  await assertValidSave(xml);
+test('stream validator accepts decoded whitespace in plist containers, including split references', async () => {
+  const cases = [
+    '<plist><dict>&#32;<key>playerUDID</key><string>test</string>&#32;</dict></plist>',
+    '<plist><dict>' + '&#32;'.repeat(12000) + '<key>playerUDID</key><string>test</string></dict></plist>'
+  ];
+  for (const xml of cases)
+    await assertValidSave(xml);
 });
