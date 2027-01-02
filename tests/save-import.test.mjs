@@ -709,3 +709,10 @@ test('stream validator accepts character-reference whitespace in plist container
   const xml = '<plist><dict>&#32;<key>playerUDID</key><string>test</string>&#32;</dict></plist>';
   await assertValidSave(xml);
 });
+
+
+test('stream validator accepts entity-encoded container whitespace split across chunks', async () => {
+  const xml = '<plist><dict>' + '&#32;'.repeat(12000) +
+    '<key>playerUDID</key><string>test</string></dict></plist>';
+  await assertValidSave(xml);
+});

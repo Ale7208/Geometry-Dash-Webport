@@ -1693,6 +1693,7 @@ ensureTimer();
     var pendingEntityDigits = 0;
     var pendingEntityValue = 0;
     var pendingEntityInvalid = false;
+    var pendingEntityRequireWhitespace = false;
     var hasGameManagerMarker = false;
     var hasLocalLevelsMarker = false;
     var decompressedBytes = 0;
@@ -1722,16 +1723,22 @@ ensureTimer();
       }
     }
 
-    function validateXmlEntities(value) {
+    function isXmlWhitespaceCodePoint(codePoint) {
+      return codePoint === 9 || codePoint === 10 || codePoint === 13 || codePoint === 32;
+    }
+
+    function validateXmlEntities(value, requireWhitespace) {
       for (var i = 0; i < value.length; ++i) {
         var character = value.charAt(i);
         if (!pendingEntity) {
           if (character === '&') {
             pendingEntity = '&';
+            pendingEntityRequireWhitespace = !!requireWhitespace;
             continue;
           }
           var literalCodePoint = value.codePointAt(i);
-          if (!isValidXmlCodePoint(literalCodePoint))
+          if (!isValidXmlCodePoint(literalCodePoint) ||
+              (requireWhitespace && !isXmlWhitespaceCodePoint(literalCodePoint)))
             throwSaveError();
           if (literalCodePoint > 0xffff) ++i;
           continue;
@@ -1759,7 +1766,8 @@ ensureTimer();
           }
           if (character === ';') {
             if (!pendingEntityDigits || pendingEntityInvalid ||
-                !isValidXmlCodePoint(pendingEntityValue))
+                !isValidXmlCodePoint(pendingEntityValue) ||
+                (pendingEntityRequireWhitespace && !isXmlWhitespaceCodePoint(pendingEntityValue)))
               throwSaveError();
             pendingEntity = '';
             pendingEntityNumeric = false;
@@ -1767,6 +1775,7 @@ ensureTimer();
             pendingEntityDigits = 0;
             pendingEntityValue = 0;
             pendingEntityInvalid = false;
+            pendingEntityRequireWhitespace = false;
             continue;
           }
           var base = pendingEntityHex ? 16 : 10;
@@ -1784,9 +1793,10 @@ ensureTimer();
           continue;
         }
         if (character === ';') {
-          if (!isPredefinedEntity(pendingEntity.slice(1)))
+          if (!isPredefinedEntity(pendingEntity.slice(1)) || pendingEntityRequireWhitespace)
             throwSaveError();
           pendingEntity = '';
+          pendingEntityRequireWhitespace = false;
         } else {
           if (!/[A-Za-z]/.test(character) || pendingEntity.length >= 5)
             throwSaveError();
@@ -1836,13 +1846,6 @@ ensureTimer();
 
     function consumeText(value) {
       if (!value) return;
-      validateXmlEntities(value);
-      if (captureKey) {
-        keyText += value;
-        if (keyText.length > 16 * 1024)
-          throwSaveError();
-        return;
-      }
       var current = tagStack[tagStack.length - 1];
       var textAllowed = current && (
         current.name === 'string' || current.name === 's' ||
@@ -1850,8 +1853,12 @@ ensureTimer();
         current.name === 'real' || current.name === 'r' ||
         current.name === 'data' || current.name === 'date'
       );
-      if (decodeXmlEntities(value).trim() && !textAllowed)
-        throwSaveError();
+      validateXmlEntities(value, !captureKey && !textAllowed);
+      if (captureKey) {
+        keyText += value;
+        if (keyText.length > 16 * 1024)
+          throwSaveError();
+      }
     }
 
     function isPlistValueTag(name) {
@@ -2126,15 +2133,18 @@ ensureTimer();
       while (position < xmlBuffer.length) {
         var opening = xmlBuffer.indexOf('<', position);
         if (opening < 0) {
-          if (position < xmlBuffer.length)
+          var trailingText = xmlBuffer.slice(position);
+          if (decodeXmlEntities(trailingText).trim())
             xmlDeclarationAllowed = false;
-          consumeText(xmlBuffer.slice(position));
+          consumeText(trailingText);
           position = xmlBuffer.length;
           break;
         }
         if (opening > position) {
-          xmlDeclarationAllowed = false;
-          consumeText(xmlBuffer.slice(position, opening));
+          var leadingText = xmlBuffer.slice(position, opening);
+          if (decodeXmlEntities(leadingText).trim())
+            xmlDeclarationAllowed = false;
+          consumeText(leadingText);
           position = opening;
         }
         if (xmlBuffer.startsWith('<!--', position)) {
