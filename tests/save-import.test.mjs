@@ -502,6 +502,7 @@ test('stream validator rejects malformed XML attribute syntax and values', async
     '<plist version="1.0><dict><key>playerUDID</key><string>test</string></dict></plist>',
     '<plist version "1.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
     '<plist version="1.0"encoding="utf-8"><dict><key>playerUDID</key><string>test</string></dict></plist>',
+    '<plist version="1.0" version="2.0"><dict><key>playerUDID</key><string>test</string></dict></plist>',
     '<plist version="1.0<"><dict><key>playerUDID</key><string>test</string></dict></plist>',
     '<plist version="1.0" >><dict><key>playerUDID</key><string>test</string></dict></plist>',
     '<plist version="1.0" <<dict><key>playerUDID</key><string>test</string></dict></plist>',
