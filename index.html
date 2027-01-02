@@ -1351,7 +1351,7 @@ ensureTimer();
     if (statusTimer) clearTimeout(statusTimer);
     status.textContent = message;
     status.classList.toggle('error', !!isError);
-    if (message && !isError) {
+    if (message && !isError && !busy) {
       statusTimer = setTimeout(function () {
         status.textContent = '';
         statusTimer = null;
@@ -1363,7 +1363,8 @@ ensureTimer();
     if (!menu) return;
     menu.setAttribute('aria-busy', value ? 'true' : 'false');
     menu.querySelectorAll('button').forEach(function (button) {
-      button.disabled = value || button.getAttribute('data-current') === 'true';
+      button.disabled = value || exportInProgress ||
+        button.getAttribute('data-current') === 'true';
     });
   }
   function songRecordName(key, database) {
@@ -1595,24 +1596,643 @@ ensureTimer();
       return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     throw new Error('The save file is invalid.');
   }
-  function encodeBase64(bytes) {
-    var binary = '';
-    for (var offset = 0; offset < bytes.length; offset += 0x8000)
-      binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + 0x8000));
-    return btoa(binary);
+  async function validateSaveData(bytes, expectedName) {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 16)
+      throwSaveError();
+    if (typeof DecompressionStream !== 'function' ||
+        typeof ReadableStream !== 'function' || typeof TransformStream !== 'function')
+      throw new Error('Save validation is not supported by this browser.');
+
+    var sourceOffset = 0;
+    var source = new ReadableStream({
+      pull: function (controller) {
+        if (sourceOffset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        var end = Math.min(sourceOffset + 0x8000, bytes.length);
+        controller.enqueue(bytes.subarray(sourceOffset, end));
+        sourceOffset = end;
+      }
+    });
+    var base64Decoder = new TransformStream({
+      start: function () {
+        this.pending = '';
+        this.finished = false;
+      },
+      transform: function (chunk, controller) {
+        if (this.finished && chunk.length)
+          throwSaveError();
+        var encoded = this.pending;
+        for (var i = 0; i < chunk.length; ++i) {
+          var value = chunk[i] ^ 0x0b;
+          if (value === 45) value = 43;
+          else if (value === 95) value = 47;
+          encoded += String.fromCharCode(value);
+        }
+        var completeLength = encoded.length - encoded.length % 4;
+        if (!completeLength) {
+          this.pending = encoded;
+          return;
+        }
+        var complete = encoded.slice(0, completeLength);
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(complete))
+          throwSaveError();
+        this.pending = encoded.slice(completeLength);
+        if (complete.indexOf('=') >= 0) {
+          if (this.pending.length)
+            throwSaveError();
+          this.finished = true;
+        }
+        var binary;
+        try { binary = atob(complete); }
+        catch (error) { throwSaveError(); }
+        var output = new Uint8Array(binary.length);
+        for (var j = 0; j < binary.length; ++j)
+          output[j] = binary.charCodeAt(j);
+        controller.enqueue(output);
+      },
+      flush: function (controller) {
+        if (!this.pending.length) return;
+        if (this.finished || this.pending.length === 1)
+          throwSaveError();
+        var finalChunk = this.pending +
+          '='.repeat((4 - this.pending.length % 4) % 4);
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(finalChunk))
+          throwSaveError();
+        var binary;
+        try { binary = atob(finalChunk); }
+        catch (error) { throwSaveError(); }
+        var output = new Uint8Array(binary.length);
+        for (var k = 0; k < binary.length; ++k)
+          output[k] = binary.charCodeAt(k);
+        controller.enqueue(output);
+      }
+    });
+
+    var reader;
+    try {
+      reader = source.pipeThrough(base64Decoder)
+        .pipeThrough(new DecompressionStream('gzip')).getReader();
+    } catch (error) {
+      throwSaveError();
+    }
+    var decoder = new TextDecoder('utf-8', { fatal: true });
+    var xmlBuffer = '';
+    var tagStack = [];
+    var rootSeen = false;
+    var rootDictSeen = false;
+    var rootClosed = false;
+    var xmlDeclarationAllowed = true;
+    var captureKey = null;
+    var captureKeyFrame = null;
+    var keyText = '';
+    var pendingEntity = '';
+    var pendingEntityNumeric = false;
+    var pendingEntityHex = false;
+    var pendingEntityDigits = 0;
+    var pendingEntityValue = 0;
+    var pendingEntityInvalid = false;
+    var pendingEntityRequireWhitespace = false;
+    var hasGameManagerMarker = false;
+    var hasLocalLevelsMarker = false;
+    var decompressedBytes = 0;
+
+    function throwSaveError() {
+      throw new Error('Invalid Geometry Dash save file.');
+    }
+
+    function isPredefinedEntity(entity) {
+      return entity === 'amp' || entity === 'lt' || entity === 'gt' ||
+             entity === 'apos' || entity === 'quot';
+    }
+
+    function isValidXmlCodePoint(codePoint) {
+      return codePoint === 9 || codePoint === 10 || codePoint === 13 ||
+        (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+        (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+        (codePoint >= 0x10000 && codePoint <= 0x10ffff);
+    }
+
+    function validateXmlCharacters(value) {
+      for (var i = 0; i < value.length; ++i) {
+        var codePoint = value.codePointAt(i);
+        if (!isValidXmlCodePoint(codePoint))
+          throwSaveError();
+        if (codePoint > 0xffff) ++i;
+      }
+    }
+
+    function isXmlWhitespaceCodePoint(codePoint) {
+      return codePoint === 9 || codePoint === 10 || codePoint === 13 || codePoint === 32;
+    }
+
+    function validateXmlEntities(value, requireWhitespace) {
+      for (var i = 0; i < value.length; ++i) {
+        var character = value.charAt(i);
+        if (!pendingEntity) {
+          if (character === '&') {
+            pendingEntity = '&';
+            pendingEntityRequireWhitespace = !!requireWhitespace;
+            continue;
+          }
+          var literalCodePoint = value.codePointAt(i);
+          if (!isValidXmlCodePoint(literalCodePoint) ||
+              (requireWhitespace && !isXmlWhitespaceCodePoint(literalCodePoint)))
+            throwSaveError();
+          if (literalCodePoint > 0xffff) ++i;
+          continue;
+        }
+        if (pendingEntity === '&') {
+          if (character === '#') {
+            pendingEntity = '#';
+            pendingEntityNumeric = true;
+            pendingEntityHex = false;
+            pendingEntityDigits = 0;
+            pendingEntityValue = 0;
+            pendingEntityInvalid = false;
+          } else {
+            if (!/[A-Za-z]/.test(character))
+              throwSaveError();
+            pendingEntity += character;
+          }
+          continue;
+        }
+        if (pendingEntityNumeric) {
+          if (pendingEntity === '#' && character === 'x') {
+            pendingEntity = '#x';
+            pendingEntityHex = true;
+            continue;
+          }
+          if (character === ';') {
+            if (!pendingEntityDigits || pendingEntityInvalid ||
+                !isValidXmlCodePoint(pendingEntityValue) ||
+                (pendingEntityRequireWhitespace && !isXmlWhitespaceCodePoint(pendingEntityValue)))
+              throwSaveError();
+            pendingEntity = '';
+            pendingEntityNumeric = false;
+            pendingEntityHex = false;
+            pendingEntityDigits = 0;
+            pendingEntityValue = 0;
+            pendingEntityInvalid = false;
+            pendingEntityRequireWhitespace = false;
+            continue;
+          }
+          var base = pendingEntityHex ? 16 : 10;
+          var digit = pendingEntityHex ? Number.parseInt(character, 16) :
+            (character >= '0' && character <= '9' ? character.charCodeAt(0) - 48 : -1);
+          if (digit < 0 || digit >= base)
+            throwSaveError();
+          ++pendingEntityDigits;
+          if (!pendingEntityInvalid) {
+            if (pendingEntityValue > Math.floor((0x10ffff - digit) / base))
+              pendingEntityInvalid = true;
+            else
+              pendingEntityValue = pendingEntityValue * base + digit;
+          }
+          continue;
+        }
+        if (character === ';') {
+          if (!isPredefinedEntity(pendingEntity.slice(1)) || pendingEntityRequireWhitespace)
+            throwSaveError();
+          pendingEntity = '';
+          pendingEntityRequireWhitespace = false;
+        } else {
+          if (!/[A-Za-z]/.test(character) || pendingEntity.length >= 5)
+            throwSaveError();
+          pendingEntity += character;
+        }
+      }
+    }
+
+    function decodeXmlEntity(entity) {
+      if (entity === 'amp') return '&';
+      if (entity === 'lt') return '<';
+      if (entity === 'gt') return '>';
+      if (entity === 'apos') return "'";
+      if (entity === 'quot') return '"';
+      var codePoint = -1;
+      if (/^#[0-9]+$/.test(entity))
+        codePoint = Number(entity.slice(1));
+      else if (/^#x[0-9a-fA-F]+$/.test(entity))
+        codePoint = Number.parseInt(entity.slice(2), 16);
+      if (!isValidXmlCodePoint(codePoint))
+        return null;
+      return String.fromCodePoint(codePoint);
+    }
+
+    function decodeXmlEntities(value) {
+      var result = '';
+      var position = 0;
+      while (position < value.length) {
+        var ampersand = value.indexOf('&', position);
+        if (ampersand < 0) {
+          result += value.slice(position);
+          break;
+        }
+        result += value.slice(position, ampersand);
+        var semicolon = value.indexOf(';', ampersand + 1);
+        if (semicolon < 0) {
+          result += value.slice(ampersand);
+          break;
+        }
+        var entityText = value.slice(ampersand + 1, semicolon);
+        var decoded = decodeXmlEntity(entityText);
+        result += decoded === null ? value.slice(ampersand, semicolon + 1) : decoded;
+        position = semicolon + 1;
+      }
+      return result;
+    }
+
+    function consumeText(value) {
+      if (!value) return;
+      var current = tagStack[tagStack.length - 1];
+      var textAllowed = current && (
+        current.name === 'string' || current.name === 's' ||
+        current.name === 'integer' || current.name === 'i' ||
+        current.name === 'real' || current.name === 'r' ||
+        current.name === 'data' || current.name === 'date'
+      );
+      validateXmlEntities(value, !captureKey && !textAllowed);
+      if (captureKey) {
+        keyText += value;
+        if (keyText.length > 16 * 1024)
+          throwSaveError();
+      }
+    }
+
+    function isPlistValueTag(name) {
+      return name === 'dict' || name === 'd' ||
+        name === 'array' || name === 'a' ||
+        name === 'string' || name === 's' ||
+        name === 'integer' || name === 'i' ||
+        name === 'real' || name === 'r' ||
+        name === 'data' || name === 'date' ||
+        name === 'true' || name === 'false' ||
+        name === 't' || name === 'f';
+    }
+
+    function validateTagAttributes(attrText) {
+      var i = 0;
+      var len = attrText.length;
+      var inSingleQuote = false;
+      var inDoubleQuote = false;
+      var attrNameStart = -1;
+      var currentAttrName = '';
+      var seenAttrNames = Object.create(null);
+      var afterEquals = false;
+      var afterValue = false;
+      var attrValueStart = -1;
+
+      while (i < len) {
+        var ch = attrText.charAt(i);
+
+        if (inSingleQuote) {
+          if (ch === "'") {
+            inSingleQuote = false;
+            afterEquals = false;
+            afterValue = true;
+            var attrValue = attrText.slice(attrValueStart, i);
+            if (!validateXmlAttributeValue(attrValue))
+              return false;
+            attrValueStart = -1;
+            attrValueStart = -1;
+          }
+        } else if (inDoubleQuote) {
+          if (ch === '"') {
+            inDoubleQuote = false;
+            afterEquals = false;
+            afterValue = true;
+            var attrValue = attrText.slice(attrValueStart, i);
+            if (!validateXmlAttributeValue(attrValue))
+              return false;
+          }
+        } else {
+          if (ch === '>' || ch === '<')
+            return false;
+          if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+            if (attrNameStart >= 0) {
+              // end of attribute name, save it
+              currentAttrName = attrText.slice(attrNameStart, i);
+              attrNameStart = -1;
+            } else if (afterEquals && attrValueStart < 0) {
+              // whitespace after = before quote is allowed
+            } else if (afterValue) {
+              afterValue = false;
+            }
+          } else if (ch === '=') {
+            var attrName = currentAttrName || (attrNameStart >= 0 ? attrText.slice(attrNameStart, i) : '');
+            if (!attrName || afterEquals || afterValue)
+              return false;
+            if (!/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(attrName) ||
+                Object.prototype.hasOwnProperty.call(seenAttrNames, attrName))
+              return false;
+            seenAttrNames[attrName] = true;
+            currentAttrName = '';
+            attrNameStart = -1;
+            afterEquals = true;
+            afterValue = false;
+          } else if (ch === '"' || ch === "'") {
+            if (!afterEquals)
+              return false;
+            if (afterValue)
+              return false;
+            if (ch === '"') inDoubleQuote = true;
+            else inSingleQuote = true;
+            attrValueStart = i + 1;
+            afterEquals = false;
+          } else {
+            if (afterEquals && attrValueStart < 0) {
+              // attribute value must be quoted
+              return false;
+            }
+            if (afterValue)
+              return false;
+            if (attrNameStart < 0) {
+              if (currentAttrName || !/^[A-Za-z_:]$/.test(ch))
+                return false;
+              attrNameStart = i;
+              attrValueStart = -1;
+            } else {
+              if (!/^[A-Za-z0-9_:.-]$/.test(ch))
+                return false;
+            }
+          }
+        }
+        ++i;
+      }
+      if (inSingleQuote || inDoubleQuote)
+        return false;
+      if (attrNameStart >= 0 || currentAttrName)
+        return false;
+      if (afterEquals)
+        return false;
+      return true;
+    }
+
+    function validateXmlAttributeValue(value) {
+      var i = 0;
+      while (i < value.length) {
+        var ch = value.charAt(i);
+        if (ch === '<')
+          return false;
+        if (ch === '&') {
+          var semi = value.indexOf(';', i + 1);
+          if (semi < 0 || decodeXmlEntity(value.slice(i + 1, semi)) === null)
+            return false;
+          i = semi + 1;
+          continue;
+        }
+        var codePoint = value.codePointAt(i);
+        if (!isValidXmlCodePoint(codePoint))
+          return false;
+        i += codePoint > 0xffff ? 2 : 1;
+      }
+      return true;
+    }
+
+    function consumeTag(tag) {
+      validateXmlCharacters(tag);
+      if (pendingEntity)
+        throwSaveError();
+      if (tag.startsWith('<!--') || tag.startsWith('<?')) return;
+      if (tag.startsWith('<!'))
+        throwSaveError();
+
+      var closing = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag);
+      if (closing) {
+        var closingName = closing[1];
+        var closingFrame = tagStack[tagStack.length - 1];
+        if (!closingFrame || closingFrame.name !== closingName)
+          throwSaveError();
+        if (captureKey) {
+          if (captureKey !== closingName ||
+              captureKeyFrame !== tagStack[tagStack.length - 2])
+            throwSaveError();
+          var key = decodeXmlEntities(keyText);
+          captureKeyFrame.pendingKey = key;
+          captureKeyFrame.expectingKey = false;
+          captureKey = null;
+          captureKeyFrame = null;
+          keyText = '';
+        }
+        if (closingFrame.isDict && !closingFrame.expectingKey)
+          throwSaveError();
+        tagStack.pop();
+        if (!tagStack.length) {
+          if (closingName !== 'plist' || rootClosed)
+            throwSaveError();
+          rootClosed = true;
+        }
+        return;
+      }
+
+      if (rootClosed || captureKey || tag.charAt(0) !== '<' ||
+          tag.charAt(tag.length - 1) !== '>')
+        throwSaveError();
+      var tagBody = tag.slice(1, -1);
+      var selfClosing = /\/\s*$/.test(tagBody);
+      if (selfClosing) tagBody = tagBody.replace(/\/\s*$/, '');
+      var nameEnd = 0;
+      while (nameEnd < tagBody.length) {
+        var code = tagBody.charCodeAt(nameEnd);
+        if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) ||
+              (code >= 48 && code <= 57 && nameEnd > 0) ||
+              code === 95 || code === 58 || code === 46 || code === 45))
+          break;
+        ++nameEnd;
+      }
+      var name = tagBody.slice(0, nameEnd);
+      if (!name || !/^[A-Za-z_][A-Za-z0-9_:.-]*$/.test(name) ||
+          (nameEnd < tagBody.length && !/\s/.test(tagBody.charAt(nameEnd))) ||
+          tagStack.length >= 512)
+        throwSaveError();
+      if (!validateTagAttributes(tagBody.slice(nameEnd)))
+        throwSaveError();
+      if (pendingEntity)
+        throwSaveError();
+      var parent = tagStack[tagStack.length - 1];
+      var isRootDict = false;
+
+      if (!rootSeen) {
+        if (name !== 'plist') throwSaveError();
+        rootSeen = true;
+      } else if (parent && parent.name === 'plist') {
+        if (rootDictSeen || (name !== 'dict' && name !== 'd'))
+          throwSaveError();
+        rootDictSeen = true;
+        isRootDict = true;
+      } else if (parent && parent.isDict) {
+        if (parent.expectingKey) {
+          if (name !== 'key' && name !== 'k')
+            throwSaveError();
+          captureKey = name;
+          captureKeyFrame = parent;
+          keyText = '';
+          if (selfClosing) {
+            parent.pendingKey = '';
+            parent.expectingKey = false;
+            captureKey = null;
+            captureKeyFrame = null;
+          }
+        } else {
+          if (!isPlistValueTag(name))
+            throwSaveError();
+          if (parent.isRootDict && parent.pendingKey === 'playerUDID') {
+            if (name !== 'string' && name !== 's')
+              throwSaveError();
+            hasGameManagerMarker = true;
+          }
+          if (parent.isRootDict && parent.pendingKey === 'LLM_01') {
+            if (name !== 'dict' && name !== 'd')
+              throwSaveError();
+            hasLocalLevelsMarker = true;
+          }
+          parent.pendingKey = null;
+          parent.expectingKey = true;
+        }
+      } else if (parent && parent.isArray) {
+        if (!isPlistValueTag(name))
+          throwSaveError();
+      } else if (parent) {
+        throwSaveError();
+      } else {
+        throwSaveError();
+      }
+
+      if (!selfClosing) {
+        tagStack.push({
+          name: name,
+          isDict: name === 'dict' || name === 'd',
+          isArray: name === 'array' || name === 'a',
+          isRootDict: isRootDict,
+          expectingKey: true,
+          pendingKey: null
+        });
+      }
+    }
+
+    function findTagEnd(buffer, start) {
+      var inSingleQuote = false;
+      var inDoubleQuote = false;
+      for (var i = start; i < buffer.length; ++i) {
+        var ch = buffer.charAt(i);
+        if (inSingleQuote) {
+          if (ch === "'") inSingleQuote = false;
+        } else if (inDoubleQuote) {
+          if (ch === '"') inDoubleQuote = false;
+        } else {
+          if (ch === '"') inDoubleQuote = true;
+          else if (ch === "'") inSingleQuote = true;
+          else if (ch === '>') return i;
+        }
+      }
+      return -1;
+    }
+
+    function consumeXml(value) {
+      xmlBuffer += value;
+      var position = 0;
+      while (position < xmlBuffer.length) {
+        var opening = xmlBuffer.indexOf('<', position);
+        if (opening < 0) {
+          var trailingText = xmlBuffer.slice(position);
+          if (decodeXmlEntities(trailingText).trim())
+            xmlDeclarationAllowed = false;
+          consumeText(trailingText);
+          position = xmlBuffer.length;
+          break;
+        }
+        if (opening > position) {
+          var leadingText = xmlBuffer.slice(position, opening);
+          if (decodeXmlEntities(leadingText).trim())
+            xmlDeclarationAllowed = false;
+          consumeText(leadingText);
+          position = opening;
+        }
+        if (xmlBuffer.startsWith('<!--', position)) {
+          xmlDeclarationAllowed = false;
+          var commentEnd = xmlBuffer.indexOf('-->', position + 4);
+          if (commentEnd < 0) break;
+          var commentText = xmlBuffer.slice(position + 4, commentEnd);
+          validateXmlCharacters(commentText);
+          if (commentText.indexOf('--') >= 0 || commentText.endsWith('-'))
+            throwSaveError();
+          position = commentEnd + 3;
+          continue;
+        }
+        if (xmlBuffer.startsWith('<?', position)) {
+          var instructionEnd = xmlBuffer.indexOf('?>', position + 2);
+          if (instructionEnd < 0) break;
+          var instruction = xmlBuffer.slice(position + 2, instructionEnd);
+          var instructionSeparator = -1;
+          for (var instructionIndex = 0; instructionIndex < instruction.length; ++instructionIndex) {
+            var instructionCharacter = instruction.charAt(instructionIndex);
+            if (instructionCharacter === ' ' || instructionCharacter === '\t' ||
+                instructionCharacter === '\n' || instructionCharacter === '\r') {
+              instructionSeparator = instructionIndex;
+              break;
+            }
+          }
+          var instructionTarget = instructionSeparator < 0 ? instruction :
+            instruction.slice(0, instructionSeparator);
+          var instructionData = instructionSeparator < 0 ? '' :
+            instruction.slice(instructionSeparator).trim();
+          if (!/^[A-Za-z_:][A-Za-z0-9_.:-]*$/.test(instructionTarget))
+            throwSaveError();
+          if (instructionTarget.toLowerCase() === 'xml') {
+            var validDeclaration = /^version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*$/.test(instructionData);
+            if (instructionTarget !== 'xml' || !xmlDeclarationAllowed || !validDeclaration)
+              throwSaveError();
+          }
+          xmlDeclarationAllowed = false;
+          validateXmlCharacters(instruction);
+          position = instructionEnd + 2;
+          continue;
+        }
+        xmlDeclarationAllowed = false;
+        var tagEnd = findTagEnd(xmlBuffer, position + 1);
+        if (tagEnd < 0) break;
+        consumeTag(xmlBuffer.slice(position, tagEnd + 1));
+        position = tagEnd + 1;
+      }
+      xmlBuffer = xmlBuffer.slice(position);
+      if (xmlBuffer.length > 4096)
+        throwSaveError();
+    }
+
+    try {
+      while (true) {
+        var result = await reader.read();
+        if (result.done) break;
+        decompressedBytes += result.value.byteLength;
+        if (decompressedBytes > MAX_DECOMPRESSED_SAVE_SIZE) {
+          await reader.cancel();
+          throwSaveError();
+        }
+        var text = decoder.decode(result.value, { stream: true });
+        consumeXml(text);
+      }
+      var finalText = decoder.decode();
+      consumeXml(finalText);
+    } catch (error) {
+      await reader.cancel();
+      throwSaveError();
+    } finally {
+      reader.releaseLock();
+    }
+    if (xmlBuffer.length || pendingEntity || !rootSeen || !rootDictSeen || !rootClosed ||
+        tagStack.length || captureKey)
+      throwSaveError();
+    if ((expectedName === 'CCGameManager.dat' && !hasGameManagerMarker) ||
+        (expectedName === 'CCLocalLevels.dat' && !hasLocalLevelsMarker))
+      throwSaveError();
+
   }
-  function decodeBase64(value) {
-    if (typeof value !== 'string' ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))
-      throw new Error('Invalid Base64.');
-    var binary;
-    try { binary = atob(value); }
-    catch (error) { throw new Error('Invalid Base64.'); }
-    var bytes = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
-    if (encodeBase64(bytes) !== value) throw new Error('Invalid Base64.');
-    return bytes;
-  }
+  var MAX_IMPORT_SIZE = 512 * 1024 * 1024;
+  var MAX_DECOMPRESSED_SAVE_SIZE = 512 * 1024 * 1024;
+  var BINARY_SAVE_HEADER_SIZE = 16;
+  var BINARY_SAVE_MAGIC = 'GDWP';
   var saveKeys = {
     'CCGameManager.dat': 'AppData/CCGameManager.dat',
     'CCLocalLevels.dat': 'AppData/CCLocalLevels.dat'
@@ -1626,53 +2246,435 @@ ensureTimer();
       throw new Error('A save file is missing.');
     return asBytes(value);
   }
-  async function exportProgress() {
-    var names = Object.keys(saveKeys);
-    var records = await readRecords('gdwasm_saves', names.map(function (name) {
-      return saveKeys[name];
-    }));
-    var files = {};
-    names.forEach(function (name) {
-      files[name] = encodeBase64(fileBytesFrom(records[saveKeys[name]]));
-    });
-    var payload = {
-      app: 'GeometryDashWebport',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      files: files
-    };
-    var date = new Date();
-    var datePart = date.getFullYear() + '-' +
-      String(date.getMonth() + 1).padStart(2, '0') + '-' +
-      String(date.getDate()).padStart(2, '0');
-    var url = URL.createObjectURL(new Blob([JSON.stringify(payload)], {
-      type: 'application/json'
-    }));
-    var link = document.createElement('a');
-    link.href = url;
-    link.download = 'geometry_dash_save_' + datePart + '.json';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  function backupMatchesImported(backup, importedBytes) {
+    if (!backup || backup.bytes == null) return false;
+    var backupBytes = asBytes(backup.bytes);
+    if (backupBytes.byteLength !== importedBytes.byteLength) return false;
+    for (var i = 0; i < importedBytes.length; ++i) {
+      if (backupBytes[i] !== importedBytes[i]) return false;
+    }
+    return true;
   }
-  function parseImport(text) {
-    var data;
-    try { data = JSON.parse(text); }
-    catch (error) { throw new Error('Invalid JSON file.'); }
-    var names = Object.keys(saveKeys);
-    if (!data || data.app !== 'GeometryDashWebport' || data.version !== 1 ||
-        !data.files || typeof data.files !== 'object' || Array.isArray(data.files))
-      throw new Error('Unsupported save format.');
-    var fileNames = Object.keys(data.files);
-    if (fileNames.length !== names.length ||
-        names.some(function (name) { return fileNames.indexOf(name) < 0; }))
-      throw new Error('Invalid save files.');
+  function selectPreviousBackup(liveSave, currentBackup, previousBackup, importedBytes) {
+    if (liveSave != null) {
+      var liveBytes = asBytes(liveSave);
+      if (liveBytes.byteLength > 0) {
+        var sameAsImported = liveBytes.byteLength === importedBytes.byteLength;
+        if (sameAsImported) {
+          for (var i = 0; i < importedBytes.length; ++i) {
+            if (liveBytes[i] !== importedBytes[i]) {
+              sameAsImported = false;
+              break;
+            }
+          }
+        }
+        if (!sameAsImported) {
+          return {
+            bytes: liveBytes.byteOffset === 0 &&
+              liveBytes.byteLength === liveBytes.buffer.byteLength
+              ? liveBytes.buffer : liveBytes.slice().buffer,
+            ts: Date.now()
+          };
+        }
+      }
+    }
+    if (currentBackup && !backupMatchesImported(currentBackup, importedBytes))
+      return currentBackup;
+    if (previousBackup && !backupMatchesImported(previousBackup, importedBytes))
+      return previousBackup;
+    return null;
+  }
+  async function validateExportSaveData(gameManager, localLevels) {
+    await validateSaveData(gameManager, 'CCGameManager.dat');
+    await validateSaveData(localLevels, 'CCLocalLevels.dat');
+  }
+  var exportInProgress = false;
+  async function exportProgress() {
+    if (exportInProgress)
+      throw new Error('A save export is already in progress.');
+    exportInProgress = true;
+    try {
+      setStatus('Preparing save export…');
+      var names = Object.keys(saveKeys);
+      var records = await readRecords('gdwasm_saves', names.map(function (name) {
+        return saveKeys[name];
+      }));
+      var gameManager = fileBytesFrom(records[saveKeys['CCGameManager.dat']]);
+      var localLevels = fileBytesFrom(records[saveKeys['CCLocalLevels.dat']]);
+      var totalSize = BINARY_SAVE_HEADER_SIZE + gameManager.byteLength + localLevels.byteLength;
+      if (totalSize > MAX_IMPORT_SIZE)
+        throw new Error('The exported save exceeds the 512 MB import limit.');
+      setStatus('Validating save files…');
+      await validateExportSaveData(gameManager, localLevels);
+      setStatus('Preparing complete save archive…');
+
+      var header = new ArrayBuffer(BINARY_SAVE_HEADER_SIZE);
+      var headerBytes = new Uint8Array(header);
+      for (var i = 0; i < BINARY_SAVE_MAGIC.length; ++i)
+        headerBytes[i] = BINARY_SAVE_MAGIC.charCodeAt(i);
+      var view = new DataView(header);
+      view.setUint32(4, 2, true);
+      view.setUint32(8, gameManager.byteLength, true);
+      view.setUint32(12, localLevels.byteLength, true);
+
+      var date = new Date();
+      var datePart = date.getFullYear() + '-' +
+        String(date.getMonth() + 1).padStart(2, '0') + '-' +
+        String(date.getDate()).padStart(2, '0');
+      var blob = new Blob([header, gameManager, localLevels], {
+        type: 'application/octet-stream'
+      });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = 'geometry_dash_save_' + datePart + '.gdsave';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    } finally {
+      exportInProgress = false;
+    }
+  }
+  var LEGACY_READ_CHUNK_SIZE = 1024 * 1024;
+  function createLegacyImportCursor(file) {
+    var offset = 0;
+    var chunk = '';
+    var index = 0;
+    async function fill() {
+      while (index >= chunk.length && offset < file.size) {
+        var end = Math.min(offset + LEGACY_READ_CHUNK_SIZE, file.size);
+        chunk = await file.slice(offset, end).text();
+        offset = end;
+        index = 0;
+      }
+      return index < chunk.length;
+    }
+    async function peek() {
+      return await fill() ? chunk.charAt(index) : null;
+    }
+    async function read() {
+      var value = await peek();
+      if (value !== null) ++index;
+      return value;
+    }
+    async function expect(value) {
+      if (await read() !== value) throw new Error('Invalid JSON file.');
+    }
+    async function skipWhitespace() {
+      while (true) {
+        var value = await peek();
+        if (value !== ' ' && value !== '\n' && value !== '\r' && value !== '\t')
+          return;
+        ++index;
+      }
+    }
+    async function readJsonString(onText, maxLength) {
+      await expect('"');
+      var value = '';
+      var length = 0;
+      async function append(part) {
+        if (!part) return;
+        length += part.length;
+        if (length > maxLength) throw new Error('Invalid JSON file.');
+        if (onText) onText(part);
+        else value += part;
+      }
+      var escaped = {
+        '"': '"', '\\': '\\', '/': '/',
+        b: '\b', f: '\f', n: '\n', r: '\r', t: '\t'
+      };
+
+      function validateJsonStringPart(part) {
+        for (var i = 0; i < part.length; ++i) {
+          if (part.charCodeAt(i) < 0x20) throw new Error('Invalid JSON file.');
+        }
+      }
+      while (await fill()) {
+        var chunkLen = chunk.length;
+        var partStart = index;
+        while (index < chunkLen) {
+          var code = chunk.charCodeAt(index);
+          if (code === 0x22) {
+            var part = chunk.slice(partStart, index);
+            validateJsonStringPart(part);
+            await append(part);
+            ++index;
+            return value;
+          }
+          if (code === 0x5c) {
+            var part = chunk.slice(partStart, index);
+            validateJsonStringPart(part);
+            await append(part);
+            ++index;
+            var escape = await read();
+            if (Object.prototype.hasOwnProperty.call(escaped, escape)) {
+              await append(escaped[escape]);
+            } else if (escape === 'u') {
+              var hex = '';
+              for (var j = 0; j < 4; ++j) {
+                var digit = await read();
+                if (digit === null || !/[0-9a-fA-F]/.test(digit))
+                  throw new Error('Invalid JSON file.');
+                hex += digit;
+              }
+              await append(String.fromCharCode(Number.parseInt(hex, 16)));
+            } else {
+              throw new Error('Invalid JSON file.');
+            }
+            partStart = index;
+            continue;
+          }
+          if (code < 0x20) throw new Error('Invalid JSON file.');
+          ++index;
+        }
+        if (partStart < index) {
+          var part = chunk.slice(partStart, index);
+          await append(part);
+        }
+      }
+      throw new Error('Invalid JSON file.');
+    }
+    async function readSmallString() {
+      return readJsonString(null, 4096);
+    }
+    async function readBase64String(consumer) {
+      await readJsonString(function (part) { consumer.write(part); }, Infinity);
+      return consumer.finish();
+    }
+    async function readPrimitive() {
+      var value = '';
+      while (true) {
+        var next = await peek();
+        if (next === null || next === ',' || next === '}' ||
+            next === ' ' || next === '\n' || next === '\r' || next === '\t')
+          return value;
+        value += await read();
+        if (value.length > 64) throw new Error('Invalid JSON file.');
+      }
+    }
+    return {
+      peek: peek, read: read, expect: expect, skipWhitespace: skipWhitespace,
+      readSmallString: readSmallString, readBase64String: readBase64String,
+      readPrimitive: readPrimitive, readJsonString: readJsonString
+    };
+  }
+
+  function createLegacyBase64Consumer(output) {
+    var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var length = 0;
+    var padding = 0;
+    var paddingStarted = false;
+    var lastFour = '';
+    var pending = '';
+    var writeOffset = 0;
+
+    function throwBase64Error() {
+      throw new Error('Invalid Base64.');
+    }
+
+    function decodeBlock(block) {
+      if (!output || !block.length) return;
+      if (block.indexOf('=') >= 0) throwBase64Error();
+      var binary;
+      try { binary = atob(block); }
+      catch (error) { throwBase64Error(); }
+      if (writeOffset + binary.length > output.length)
+        throw new Error('Invalid Base64.');
+      for (var i = 0; i < binary.length; ++i)
+        output[writeOffset++] = binary.charCodeAt(i);
+    }
+    return {
+      write: function (part) {
+        length += part.length;
+        for (var i = 0; i < part.length; ++i) {
+          var character = part.charAt(i);
+          if (character === '=') {
+            paddingStarted = true;
+            if (++padding > 2) throw new Error('Invalid Base64.');
+          } else if (paddingStarted || alphabet.indexOf(character) < 0) {
+            throw new Error('Invalid Base64.');
+          }
+        }
+        lastFour = (lastFour + part).slice(-4);
+        if (output) {
+          var combined = pending + part;
+          var processLength = Math.max(0, Math.floor((combined.length - 4) / 4) * 4);
+          decodeBlock(combined.slice(0, processLength));
+          pending = combined.slice(processLength);
+        }
+      },
+      finish: function () {
+        if (!length || length % 4 !== 0 || lastFour.length !== 4)
+          throw new Error('Invalid Base64.');
+        if (padding === 1) {
+          if (lastFour.charAt(3) !== '=' || lastFour.charAt(2) === '=' ||
+              alphabet.indexOf(lastFour.charAt(2)) % 4 !== 0)
+            throw new Error('Invalid Base64.');
+        } else if (padding === 2) {
+          if (lastFour.slice(-2) !== '==' ||
+              alphabet.indexOf(lastFour.charAt(1)) % 16 !== 0)
+            throw new Error('Invalid Base64.');
+        } else if (lastFour.indexOf('=') >= 0) {
+          throw new Error('Invalid Base64.');
+        }
+        if (output) {
+          if (pending.length !== 4) throw new Error('Invalid Base64.');
+          var finalBinary;
+          try { finalBinary = atob(pending); }
+          catch (error) { throwBase64Error(); }
+          if (writeOffset + finalBinary.length > output.length)
+            throw new Error('Invalid Base64.');
+          for (var j = 0; j < finalBinary.length; ++j)
+            output[writeOffset++] = finalBinary.charCodeAt(j);
+          if (writeOffset !== output.length) throw new Error('Invalid Base64.');
+        }
+        return { length: length, padding: padding };
+      }
+    };
+  }
+
+  async function readLegacyImportEnvelope(file, expectedLengths, decode) {
+    var cursor = createLegacyImportCursor(file);
+    var seen = Object.create(null);
+    var lengths = {};
     var decoded = {};
-    names.forEach(function (name) {
-      decoded[name] = decodeBase64(data.files[name]);
-    });
+    var seenFiles = null;
+    var names = Object.keys(saveKeys);
+    await cursor.skipWhitespace();
+    await cursor.expect('{');
+    while (true) {
+      await cursor.skipWhitespace();
+      if (await cursor.peek() === '}') {
+        await cursor.read();
+        break;
+      }
+      var key = await cursor.readSmallString();
+      if (seen[key]) throw new Error('Invalid JSON file.');
+      seen[key] = true;
+      await cursor.skipWhitespace();
+      await cursor.expect(':');
+      await cursor.skipWhitespace();
+      if (key === 'app' || key === 'exportedAt') {
+        var stringValue = await cursor.readSmallString();
+        if (key === 'app') decoded.app = stringValue;
+      } else if (key === 'version') {
+        var version = Number(await cursor.readPrimitive());
+        if (version !== 1) throw new Error('Unsupported save format.');
+        decoded.version = version;
+      } else if (key === 'files') {
+        await cursor.expect('{');
+        seenFiles = Object.create(null);
+        while (true) {
+          await cursor.skipWhitespace();
+          if (await cursor.peek() === '}') {
+            await cursor.read();
+            break;
+          }
+          var name = await cursor.readSmallString();
+          if (!Object.prototype.hasOwnProperty.call(saveKeys, name) || seenFiles[name])
+            throw new Error('Invalid save files.');
+          seenFiles[name] = true;
+          await cursor.skipWhitespace();
+          await cursor.expect(':');
+          await cursor.skipWhitespace();
+          var output = null;
+          if (decode) {
+            var expected = expectedLengths[name];
+            output = new Uint8Array(expected.length / 4 * 3 - expected.padding);
+          }
+          var consumer = createLegacyBase64Consumer(output);
+          var stats = await cursor.readBase64String(consumer);
+          if (expectedLengths &&
+              (stats.length !== expectedLengths[name].length ||
+               stats.padding !== expectedLengths[name].padding))
+            throw new Error('Invalid Base64.');
+          if (decode) decoded[name] = output;
+          else lengths[name] = stats;
+          await cursor.skipWhitespace();
+          var separator = await cursor.peek();
+          if (separator === ',') {
+            await cursor.read();
+            continue;
+          }
+          if (separator === '}') {
+            await cursor.read();
+            break;
+          }
+          throw new Error('Invalid JSON file.');
+        }
+      } else {
+        throw new Error('Unsupported save format.');
+      }
+      await cursor.skipWhitespace();
+      var separator = await cursor.peek();
+      if (separator === ',') {
+        await cursor.read();
+        continue;
+      }
+      if (separator === '}') {
+        await cursor.read();
+        break;
+      }
+      throw new Error('Invalid JSON file.');
+    }
+    await cursor.skipWhitespace();
+    if (await cursor.peek() !== null) throw new Error('Invalid JSON file.');
+    if (!seen.app || !seen.version || !seen.exportedAt || !seen.files ||
+        decoded.app !== 'GeometryDashWebport' || decoded.version !== 1 || !seenFiles ||
+        Object.keys(seenFiles).length !== names.length)
+      throw new Error('Unsupported save format.');
+    if (names.some(function (name) {
+      return !Object.prototype.hasOwnProperty.call(seenFiles, name) ||
+        (decode && !Object.prototype.hasOwnProperty.call(decoded, name)) ||
+        (!decode && !Object.prototype.hasOwnProperty.call(lengths, name));
+    }))
+      throw new Error('Invalid save files.');
+    return decode ? decoded : { lengths: lengths };
+  }
+
+  async function parseLegacyImport(file) {
+    var firstPass = await readLegacyImportEnvelope(file, null, false);
+    var decoded = await readLegacyImportEnvelope(file, firstPass.lengths, true);
+    var names = Object.keys(saveKeys);
+    for (var i = 0; i < names.length; ++i)
+      await validateSaveData(decoded[names[i]], names[i]);
     return decoded;
+  }
+  async function parseBinaryImport(file) {
+    if (file.size < BINARY_SAVE_HEADER_SIZE)
+      throw new Error('Invalid save files.');
+    var header = new Uint8Array(await file.slice(0, BINARY_SAVE_HEADER_SIZE).arrayBuffer());
+    for (var i = 0; i < BINARY_SAVE_MAGIC.length; ++i) {
+      if (header[i] !== BINARY_SAVE_MAGIC.charCodeAt(i))
+        throw new Error('Unsupported save format.');
+    }
+    var view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+    if (view.getUint32(4, true) !== 2)
+      throw new Error('Unsupported save format.');
+    var lengths = [view.getUint32(8, true), view.getUint32(12, true)];
+    if (!lengths[0] || !lengths[1] ||
+        BINARY_SAVE_HEADER_SIZE + lengths[0] + lengths[1] !== file.size)
+      throw new Error('Invalid save files.');
+
+    var names = Object.keys(saveKeys);
+    var decoded = {};
+    var offset = BINARY_SAVE_HEADER_SIZE;
+    for (var j = 0; j < names.length; ++j) {
+      var bytes = new Uint8Array(await file.slice(offset, offset + lengths[j]).arrayBuffer());
+      await validateSaveData(bytes, names[j]);
+      decoded[names[j]] = bytes;
+      offset += lengths[j];
+    }
+    return decoded;
+  }
+  async function parseImport(file) {
+    var prefix = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    if (prefix.length === 4 &&
+        prefix[0] === 71 && prefix[1] === 68 &&
+        prefix[2] === 87 && prefix[3] === 80)
+      return parseBinaryImport(file);
+    return parseLegacyImport(file);
   }
   async function pauseSaves() {
     window.__gdProgressMutation = true;
@@ -1710,21 +2712,41 @@ ensureTimer();
     location.reload();
   }
   async function importProgress(file) {
-    var decoded;
-    try { decoded = parseImport(await file.text()); }
-    catch (error) {
-      var validationErrors = [
-        'Unsupported save format.', 'Invalid save files.',
-        'Invalid JSON file.', 'Invalid Base64.'
-      ];
-      setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
-        'Invalid or incompatible file.', true);
+    if (busy) return;
+    if (!file || !Number.isFinite(file.size)) {
+      setStatus('Invalid import file.', true);
       return;
     }
-    if (!confirm('Import this progress? Current data will be replaced.')) return;
+    if (file.size > MAX_IMPORT_SIZE) {
+      setStatus('Import file exceeds the 512 MB limit.', true);
+      return;
+    }
     setBusy(true);
+    var savesPaused = false;
+    var pauseAttempted = false;
+    var reloading = false;
     try {
+      setStatus('Validating save file…');
+      var decoded;
+      try {
+        decoded = await parseImport(file);
+      } catch (error) {
+        var validationErrors = [
+          'Unsupported save format.', 'Invalid save files.',
+          'Invalid JSON file.', 'Invalid Base64.',
+          'Invalid Geometry Dash save file.',
+          'Save validation is not supported by this browser.'
+        ];
+        setStatus(validationErrors.indexOf(error.message) >= 0 ? error.message :
+          'Invalid or incompatible file.', true);
+        return;
+      }
+      if (!confirm('Import this progress? Current data will be replaced.')) return;
+
+      setStatus('Preparing save recovery…');
+      pauseAttempted = true;
       await pauseSaves();
+      savesPaused = true;
       var saveKeysList = Object.keys(saveKeys).map(function (name) {
         return saveKeys[name];
       });
@@ -1732,15 +2754,24 @@ ensureTimer();
       var oldBackups = await readRecords('gdwasm_backup', backupKeys);
       var newSaves = {};
       var newBackups = {};
-      Object.keys(saveKeys).forEach(function (name) {
+      var saveNames = Object.keys(saveKeys);
+      for (var i = 0; i < saveNames.length; ++i) {
+        var name = saveNames[i];
         var bytes = decoded[name];
-        newSaves[saveKeys[name]] = bytes.slice().buffer;
+        newSaves[saveKeys[name]] = bytes.buffer;
         newBackups['cur:' + name] = {
-          bytes: bytes.slice().buffer,
+          bytes: bytes.buffer,
           ts: Date.now()
         };
-        newBackups['prev:' + name] = undefined;
-      });
+        newBackups['prev:' + name] = selectPreviousBackup(
+          oldSaves[saveKeys[name]],
+          oldBackups['cur:' + name],
+          oldBackups['prev:' + name],
+          bytes
+        );
+      }
+
+      setStatus('Writing imported progress…');
       try {
         await writeRecords('gdwasm_saves', newSaves);
         await writeRecords('gdwasm_backup', newBackups);
@@ -1749,23 +2780,35 @@ ensureTimer();
           await writeRecords('gdwasm_saves', oldSaves);
           await writeRecords('gdwasm_backup', oldBackups);
         } catch (rollbackError) {
-          throw new Error('Could not complete the import.');
+          throw new Error('Could not restore the previous saves and backups.');
         }
         throw error;
       }
       reloadWithoutSaving();
+      reloading = true;
     } catch (error) {
-      try { resumeSaves(); }
-      catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
-      setBusy(false);
+      function handleResumeError() {
+        try { resumeSaves(); }
+        catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      }
+      if (pauseAttempted && !savesPaused) {
+        // pauseSaves() threw after clearing timer but before completing
+        handleResumeError();
+      } else if (savesPaused) {
+        handleResumeError();
+      }
       setStatus('Could not import progress.', true);
+    } finally {
+      if (!reloading) setBusy(false);
     }
   }
   async function resetProgress() {
     if (!confirm('Delete game progress?')) return;
     if (!confirm('Confirm permanent deletion of game progress.')) return;
     setBusy(true);
+    var pauseAttempted = false;
     try {
+      pauseAttempted = true;
       await pauseSaves();
       var saveKeysList = Object.keys(saveKeys).map(function (name) {
         return saveKeys[name];
@@ -1794,8 +2837,10 @@ ensureTimer();
       }
       reloadWithoutSaving();
     } catch (error) {
-      try { resumeSaves(); }
-      catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      if (pauseAttempted) {
+        try { resumeSaves(); }
+        catch (resumeError) { setStatus('Autosave could not be resumed.', true); }
+      }
       setBusy(false);
       setStatus('Could not delete progress.', true);
     }
@@ -1840,7 +2885,7 @@ ensureTimer();
       '<button type="button" data-action="resolution" data-resolution="high">Resolution: High</button>' +
       '</div><div id="gdMenuHint">Tab or Esc to close</div>' +
       '<div id="gdMenuStatus" role="status" aria-live="polite"></div>' +
-      '<input id="gdMenuFile" type="file" accept="application/json,.json">';
+      '<input id="gdMenuFile" type="file" accept=".json,.gdsave,application/json,application/octet-stream">';
     menu.querySelectorAll('button[data-resolution]').forEach(function (button) {
       var selected = button.getAttribute('data-resolution') === activeResolution;
       button.setAttribute('data-current', selected ? 'true' : 'false');
@@ -1854,13 +2899,17 @@ ensureTimer();
     document.body.insertBefore(menu, document.body.firstChild);
     menu.addEventListener('click', function (event) {
       var button = event.target.closest('button[data-action]');
-      if (!button || busy) return;
+      if (!button || busy || exportInProgress) return;
       var action = button.getAttribute('data-action');
       if (action === 'export') {
         setBusy(true);
-        exportProgress().then(function () { setStatus('Exported.'); })
-          .catch(function () { setStatus('Could not export progress.', true); })
-          .then(function () { setBusy(false); });
+        exportProgress().then(function () {
+          setBusy(false);
+          setStatus('Exported.');
+        }).catch(function (error) {
+          setBusy(false);
+          setStatus(error.message || 'Could not export progress.', true);
+        });
       } else if (action === 'import') {
         document.getElementById('gdMenuFile').click();
       } else if (action === 'reset') {
@@ -1908,7 +2957,7 @@ ensureTimer();
   var maxJobs = 2;
   try {
     var q = new URLSearchParams(location.search).get('jobs');
-    if (q) { var n = parseInt(q, 10); if (n >= 1 && n <= 8) maxJobs = n; }
+    if (q) { var n = Number.parseInt(q, 10); if (n >= 1 && n <= 8) maxJobs = n; }
   } catch (e) {  }
   var activeJobs = 0, jobWaiters = [];
   function acquire() {
