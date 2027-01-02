@@ -457,7 +457,7 @@ test('readJsonString decodes escapes within and across input chunks', async () =
 });
 
 test('readJsonString rejects malformed, unterminated and control-character strings', async () => {
-  const cases = ['"\\x"', '"unterminated', '"has\\ttab"'];
+  const cases = ['"\\x"', '"unterminated', '"has\ttab"'];
   for (const json of cases) {
     await withLegacyChunkSize(100, async () => {
       const cursor = api.createLegacyImportCursor(new Blob([json]));
@@ -557,7 +557,7 @@ test('stream validator validates processing instruction targets and XML declarat
 test('stream validator accepts decoded whitespace in plist containers, including split references', async () => {
   const cases = [
     '<plist><dict>&#32;<key>playerUDID</key><string>test</string>&#32;</dict></plist>',
-    '<plist><dict>' + '&#32;'.repeat(12000) + '<key>playerUDID</key><string>test</string></dict></plist>'
+    '<plist><dict>' + '&#32;'.repeat(30000) + '<key>playerUDID</key><string>test</string></dict></plist>'
   ];
   for (const xml of cases)
     await assertValidSave(xml);
