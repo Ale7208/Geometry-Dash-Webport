@@ -593,10 +593,10 @@ test('stream validator accepts > characters inside quoted attribute values', asy
   await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
 });
 
-test('stream validator accepts < characters inside quoted attribute values', async () => {
+test('stream validator rejects literal < characters inside quoted attribute values', async () => {
   const xml = '<plist version="1.0<"><dict><key>playerUDID</key><string>test</string></dict></plist>';
   const bytes = await makeSave(xml);
-  await assert.doesNotReject(api.validateSaveData(bytes, 'CCGameManager.dat'));
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
 
 test('stream validator rejects literal > in attributes outside quotes', async () => {
@@ -719,6 +719,19 @@ test('stream validator rejects similar but incorrect key names', async () => {
 
 test('stream validator rejects key with only entity-encoded whitespace', async () => {
   const xml = '<plist version="1.0"><dict><key>playerUDID&#32;</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+
+test('stream validator rejects dangling attribute names after whitespace', async () => {
+  const xml = '<plist broken ><dict><key>playerUDID</key><string>test</string></dict></plist>';
+  const bytes = await makeSave(xml);
+  await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
+});
+
+test('stream validator rejects processing instructions without a target', async () => {
+  const xml = '<?xml version="1.0"?><plist version="1.0"><dict><key>playerUDID</key><string>test</string></dict></plist><??>';
   const bytes = await makeSave(xml);
   await assert.rejects(api.validateSaveData(bytes, 'CCGameManager.dat'), /Invalid Geometry Dash save file/);
 });
